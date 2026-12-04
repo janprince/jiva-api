@@ -1,0 +1,141 @@
+"""
+Membership rules. The API and the staff portal both call these functions; no
+other code changes a membership directly. Each change and its history row are
+saved in one database transaction.
+"""
+
+from collections.abc import Callable
+from datetime import datetime
+
+from django.db import transaction
+from django.utils import timezone
+
+from apps.identity.models import Account
+from apps.people.models import Person
+
+from .models import Level, Membership, MembershipEvent, Program
+
+Status, Source, Event = Membership.Status, Membership.Source, MembershipEvent.Type
+
+
+class MembershipError(Exception):
+    pass
+
+
+def _snapshot(m: Membership | None) -> dict | None:
+    if m is None or m.pk is None:
+        return None
+    return {
+        "status": m.status,
+        "level": m.level,
+        "started_at": m.started_at.isoformat() if m.started_at else None,
+        "expires_at": m.expires_at.isoformat() if m.expires_at else None,
+        "source": m.source,
+    }
+
+
+def _locked(person: Person, program: Program) -> Membership | None:
+    return Membership.objects.select_for_update().filter(person=person, program=program).first()
+
+
+def _record(m: Membership, type_: str, before: dict | None, actor: Account | None, note: str) -> None:
+    MembershipEvent.objects.create(membership=m, type=type_, before=before, after=_snapshot(m), actor=actor, note=note)
+
+
+def current_membership(person: Person, program_code: str) -> Membership | None:
+    m = Membership.objects.select_related("program").filter(person=person, program__code=program_code).first()
+    return m if m and m.is_current() else None
+
+
+@transaction.atomic
+def join_foundation(person: Person, *, actor: Account | None = None, source: str = Source.APP) -> Membership:
+    """Foundation membership needs no approval: joining makes it active at once.
+    Joining again while active changes nothing."""
+    program = Program.objects.get(code=Program.FOUNDATION)
+    m = _locked(person, program)
+    if m and m.is_current():
+        return m
+    before = _snapshot(m)
+    m = m or Membership(person=person, program=program)
+    m.status, m.source, m.started_at, m.expires_at = Status.ACTIVE, source, timezone.now(), None
+    m.save()
+    _record(m, Event.JOINED, before, actor, "")
+    return m
+
+
+@transaction.atomic
+def grant(
+    person: Person,
+    program_code: str,
+    *,
+    source: str,
+    actor: Account | None = None,
+    level: str | None = None,
+    expires_at: datetime | None = None,
+    note: str = "",
+) -> Membership:
+    """Start or renew a membership (an office grant or a confirmed payment).
+    A renewal keeps the existing level unless a new one is given."""
+    program = Program.objects.get(code=program_code)
+    if level and not program.has_levels:
+        raise MembershipError(f"{program.code} has no levels")
+    m = _locked(person, program)
+    before = _snapshot(m)
+    renewing = m is not None
+    m = m or Membership(person=person, program=program)
+    m.status, m.source, m.expires_at = Status.ACTIVE, source, expires_at
+    if not renewing or before["status"] != Status.ACTIVE:
+        m.started_at = timezone.now()
+    if program.has_levels:
+        m.level = level or m.level or Level.BEGINNER
+    m.save()
+    _record(m, Event.RENEWED if renewing else Event.GRANTED, before, actor, note)
+    return m
+
+
+@transaction.atomic
+def revoke(person: Person, program_code: str, *, actor: Account | None = None, note: str = "") -> Membership:
+    m = _locked(person, Program.objects.get(code=program_code))
+    if m is None:
+        raise MembershipError("No membership to revoke")
+    before = _snapshot(m)
+    m.status = Status.CANCELLED
+    m.save()
+    _record(m, Event.REVOKED, before, actor, note)
+    return m
+
+
+@transaction.atomic
+def change_level(person: Person, program_code: str, level: str, *, actor: Account | None = None, note: str = "") -> Membership:
+    m = _locked(person, Program.objects.get(code=program_code))
+    if m is None or not m.program.has_levels:
+        raise MembershipError("No membership with levels")
+    if level not in Level.values:
+        raise MembershipError(f"Unknown level {level!r}")
+    before = _snapshot(m)
+    m.level = level
+    m.save()
+    _record(m, Event.LEVEL_CHANGED, before, actor, note)
+    return m
+
+
+def access_checker(person: Person | None) -> Callable[[str, str | None], bool]:
+    """The one place that decides program access: a current membership, and a
+    level at least `min_level` when one is required.
+
+    Returns a check function so that many checks (a list of courses) cost one
+    query. Nobody signed in (`person` is None) has access to nothing."""
+    levels: dict[str, str] = {}
+    if person is not None:
+        for m in Membership.objects.select_related("program").filter(person=person):
+            if m.is_current():
+                levels[m.program.code] = m.level
+
+    def check(program_code: str, min_level: str | None = None) -> bool:
+        return program_code in levels and Level.rank(levels[program_code]) >= Level.rank(min_level or None)
+
+    return check
+
+
+def can_access(person: Person | None, program_code: str, min_level: str | None = None) -> bool:
+    return access_checker(person)(program_code, min_level)

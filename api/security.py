@@ -1,0 +1,29 @@
+"""
+How the API knows who is calling: the access token allauth issues at sign-in,
+sent as `Authorization: Bearer <token>`.
+
+allauth's Ninja class describes itself in OpenAPI as a bare `apiKey` with no
+header name, which client generators cannot use, so these subclasses describe
+it as HTTP Bearer (JWT). Checking the token is still allauth's.
+"""
+
+from allauth.headless.contrib.ninja.security import JWTTokenAuth
+
+
+class BearerAuth(JWTTokenAuth):
+    """A valid access token is required."""
+
+    openapi_type = "http"
+    openapi_scheme = "bearer"
+    openapi_bearerFormat = "JWT"
+
+
+class OptionalBearerAuth(BearerAuth):
+    """A valid access token signs the viewer in; no token browses as a guest.
+    An invalid or expired token is still refused (401), so apps know to refresh."""
+
+    allow_anonymous_users = True
+
+
+bearer_auth = BearerAuth()
+optional_bearer_auth = OptionalBearerAuth()

@@ -1,0 +1,72 @@
+# JIVA API
+
+One backend and one database for the Jan Cosmic Foundation platform: the 3-in-1
+mobile app, drbaffourjan.com, jancosmicfoundation.org and the staff portal all
+use this API. Design: [`../unified-platform-design-2026-12-04.md`](../unified-platform-design-2026-12-04.md).
+
+Django 6 · Django Ninja · django-allauth (headless) · PostgreSQL (Neon in production) · Python 3.14
+
+## Run it locally
+
+Needs [uv](https://docs.astral.sh/uv/) and a local PostgreSQL.
+
+```bash
+createdb jiva_api
+cp .env.example .env          # then set DJANGO_SECRET_KEY
+uv sync
+uv run python manage.py migrate
+uv run python manage.py runserver
+```
+
+- API docs: http://localhost:8000/v1/docs
+- Sign-in API spec (allauth): http://localhost:8000/_allauth/openapi.html (development only)
+
+## Commands
+
+| What | Command |
+|---|---|
+| Tests | `uv run pytest` |
+| New migrations | `uv run python manage.py makemigrations` |
+| Export the OpenAPI spec (for client generation) | `uv run python manage.py export_openapi_schema --api api.v1.api --output openapi.json` |
+| Production checks | `DJANGO_DEBUG=false uv run python manage.py check --deploy` |
+
+## Signing in (mobile app)
+
+Sign-in is handled by allauth under `/_allauth/app/v1/`. Phone numbers are sent
+in international form (`+233…`).
+
+1. `POST /_allauth/app/v1/auth/signup` with `phone`, `password`, optional `email`, `given_name`, `family_name`.
+   The response is `401` with a pending `verify_phone` step and a `meta.session_token`.
+2. `POST /_allauth/app/v1/auth/phone/verify` with the 6-digit SMS `code`, sending the
+   session token as `X-Session-Token`. The response carries `meta.access_token` and `meta.refresh_token`.
+3. Call this API with `Authorization: Bearer <access_token>`. Access tokens last 15 minutes;
+   refresh with `POST /_allauth/app/v1/tokens/refresh`.
+
+## Courses and lessons (`/v1/learning`)
+
+Course outlines and free preview lessons work without signing in; send the token
+when there is one. An invalid or expired token gets `401` (refresh it), never
+a guest view.
+
+| Endpoint | Sign-in | Notes |
+|---|---|---|
+| `GET /v1/learning/courses` | optional | `locked` and `completed_count` per course |
+| `GET /v1/learning/courses/{slug}` | optional | Lessons with `locked`, thumbnail and duration; no video ids |
+| `GET /v1/learning/courses/{slug}/lessons/{lesson_slug}` | optional | Video ids per language, notes, practices; `403` when locked |
+| `PUT /v1/learning/lessons/{id}/progress` | required | `{"position_sec": 120, "completed": false}`; send on pause and every 30–60 s |
+| `GET /v1/learning/me/continue` | required | Started, unfinished lessons, newest first |
+
+## Layout
+
+```
+config/            settings, URLs
+api/               the /v1 API (Django Ninja): one module per area
+apps/core          base model (UUIDv7 id, timestamps), naming-rule tests
+apps/people        person, contact_point, care_record
+apps/identity      account (the Django user), allauth adapter, SMS sending
+apps/community     centre, centre_affiliation
+apps/memberships   program, membership, membership_event, and the membership rules (services.py)
+apps/staff         role, role_assignment
+apps/media         media_asset (videos, audio, images, documents, wherever hosted)
+apps/learning      course, lesson, lesson_media, practice, lesson_practice, lesson_progress, and the access rules (services.py)
+```
