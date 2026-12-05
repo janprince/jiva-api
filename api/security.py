@@ -9,6 +9,8 @@ it as HTTP Bearer (JWT). Checking the token is still allauth's.
 
 from allauth.headless.contrib.ninja.security import JWTTokenAuth
 
+from apps.identity.models import Account
+
 
 class BearerAuth(JWTTokenAuth):
     """A valid access token is required."""
@@ -27,3 +29,9 @@ class OptionalBearerAuth(BearerAuth):
 
 bearer_auth = BearerAuth()
 optional_bearer_auth = OptionalBearerAuth()
+
+
+def signed_in_account(request) -> Account | None:
+    """The caller's account, or None for a guest (after either auth above)."""
+    user = request.user
+    return user if user.is_authenticated else None

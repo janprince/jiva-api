@@ -17,14 +17,13 @@ from apps.learning import services
 from apps.learning.models import Course, Lesson
 from apps.learning.services import LessonLocked, Viewer
 
-from .security import bearer_auth, optional_bearer_auth
+from .security import bearer_auth, optional_bearer_auth, signed_in_account
 
 router = Router(tags=["learning"], auth=optional_bearer_auth)
 
 
 def _viewer(request) -> Viewer:
-    user = request.user
-    return Viewer.of(user if user.is_authenticated else None)
+    return Viewer.of(signed_in_account(request))
 
 
 # --- Schemas -------------------------------------------------------------------

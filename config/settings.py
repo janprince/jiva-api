@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "apps.staff",
     "apps.media",
     "apps.learning",
+    "apps.content",
 ]
 
 MIDDLEWARE = [

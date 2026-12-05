@@ -56,6 +56,27 @@ a guest view.
 | `PUT /v1/learning/lessons/{id}/progress` | required | `{"position_sec": 120, "completed": false}`; send on pause and every 30–60 s |
 | `GET /v1/learning/me/continue` | required | Started, unfinished lessons, newest first |
 
+## Content, events and campaigns
+
+Public content works without signing in; the token adds saved items, progress,
+dismissals and RSVPs, and opens signed-in and members-only items. Feeds list
+locked items (`locked: true`) without their body or video ids.
+
+| Endpoint | Sign-in | Notes |
+|---|---|---|
+| `GET /v1/content/channels`, `GET /v1/content/tags` | optional | The app's sections; topics |
+| `GET /v1/content/items` | optional | Newest first; `channel`, `type`, `tag`, `q`, `limit` (max 50); pass `next_cursor` back as `cursor` |
+| `GET /v1/content/channels/{channel}/items/{slug}` | optional | Body, media with video ids, author; `403` when locked |
+| `GET /v1/content/announcements` | optional | Current ones, minus those the viewer dismissed |
+| `POST /v1/content/announcements/{id}/dismiss` | required | |
+| `PUT`/`DELETE /v1/content/items/{id}/saved` | required | Save or unsave |
+| `PUT /v1/content/items/{id}/progress` | required | Same body and timing as lesson progress |
+| `GET /v1/content/me/saved`, `GET /v1/content/me/continue` | required | |
+| `GET /v1/content/site-blocks?site=FOUNDATION&kind=TESTIMONIAL` | none | Website blocks |
+| `GET /v1/events?when=upcoming` (or `past`), `GET /v1/events/{slug}` | optional | `going_count`, `spots_left`, `my_rsvp` |
+| `PUT /v1/events/{slug}/rsvp` | required | `{"status": "GOING"}`; `409` when full or cancelled |
+| `GET /v1/campaigns`, `GET /v1/campaigns/{slug}` | optional | Active campaigns; closed ones open by link |
+
 ## Layout
 
 ```
@@ -69,4 +90,6 @@ apps/memberships   program, membership, membership_event, and the membership rul
 apps/staff         role, role_assignment
 apps/media         media_asset (videos, audio, images, documents, wherever hosted)
 apps/learning      course, lesson, lesson_media, practice, lesson_practice, lesson_progress, and the access rules (services.py)
+apps/content       channel, content_item, content_media, tag, content_tag, saved_item, content_progress,
+                   dismissal, event, event_rsvp, campaign, site_block, and who may open what (services.py)
 ```

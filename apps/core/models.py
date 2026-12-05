@@ -22,6 +22,14 @@ class Model(models.Model):
         abstract = True
 
 
+class PublishStatus(models.TextChoices):
+    """Shared by everything staff publish: courses, lessons, content, site blocks."""
+
+    DRAFT = "DRAFT", "Draft"
+    PUBLISHED = "PUBLISHED", "Published"
+    ARCHIVED = "ARCHIVED", "Archived"
+
+
 def one_of(field: str, choices: type[models.TextChoices], *, table: str, blank: bool = False):
     """A check constraint that keeps `field` to the values of `choices`."""
     allowed = list(choices.values) + ([""] if blank else [])

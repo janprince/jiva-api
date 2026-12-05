@@ -1,0 +1,169 @@
+"""The content API as apps and websites use it."""
+
+import pytest
+
+from apps.content.models import Campaign, Channel, SiteBlock
+from apps.content.tests.factories import Visibility, make_event, make_item, video_id
+from apps.identity.models import Account
+from apps.memberships import services as memberships
+from apps.memberships.models import Membership, Program
+
+from .test_signup_and_me import sign_up
+
+pytestmark = pytest.mark.django_db
+URL = "/v1/content"
+
+
+@pytest.fixture
+def auth(client, sms_outbox):
+    return {"HTTP_AUTHORIZATION": f"Bearer {sign_up(client, sms_outbox)}"}
+
+
+@pytest.fixture
+def items():
+    return {
+        "public": make_item("public-talk", tags=["breath"]),
+        "members": make_item("inner-study", channel=Channel.INNER_SPACE, visibility=Visibility.PROGRAM_MEMBERS),
+        "signed_in": make_item("for-the-signed-in", visibility=Visibility.SIGNED_IN, minutes_ago=90),
+    }
+
+
+def by_slug(cards):
+    return {c["slug"]: c for c in cards}
+
+
+# --- Guests ----------------------------------------------------------------------
+
+
+def test_channels_are_seeded(client):
+    assert [c["code"] for c in client.get(f"{URL}/channels").json()] == ["MASTER", "FOUNDATION", "INNER_SPACE"]
+
+
+def test_guest_feed_lists_locked_items_without_their_contents(client, items):
+    r = client.get(f"{URL}/items")
+    cards = by_slug(r.json()["items"])
+    assert {slug: c["locked"] for slug, c in cards.items()} == {
+        "public-talk": False, "inner-study": True, "for-the-signed-in": True,
+    }
+    assert cards["inner-study"]["thumbnail"] and cards["inner-study"]["duration_sec"] == 900
+    text = r.content.decode()
+    assert "yt-" not in text and "The full text" not in text  # feeds never carry bodies or video ids
+
+
+def test_guests_open_public_items_only(client, items):
+    public = client.get(f"{URL}/channels/MASTER/items/public-talk").json()
+    assert public["body"] == "The full text of public-talk."
+    assert [m["provider_id"] for m in public["media"]] == [video_id("public-talk")]
+    assert public["tags"] == ["breath"]
+
+    for path in ("INNER_SPACE/items/inner-study", "MASTER/items/for-the-signed-in"):
+        r = client.get(f"{URL}/channels/{path}")
+        assert r.status_code == 403 and "yt-" not in r.content.decode()
+    assert client.get(f"{URL}/channels/MASTER/items/missing").status_code == 404
+
+
+def test_feed_paging_and_filters(client):
+    for n in range(5):
+        make_item(f"t{n}", minutes_ago=n + 1, video=False)
+    page = client.get(f"{URL}/items", {"limit": 2}).json()
+    assert [c["slug"] for c in page["items"]] == ["t0", "t1"]
+    page = client.get(f"{URL}/items", {"limit": 2, "cursor": page["next_cursor"]}).json()
+    assert [c["slug"] for c in page["items"]] == ["t2", "t3"]
+    page = client.get(f"{URL}/items", {"limit": 2, "cursor": page["next_cursor"]}).json()
+    assert [c["slug"] for c in page["items"]] == ["t4"] and page["next_cursor"] is None
+
+    assert client.get(f"{URL}/items", {"cursor": "forged"}).status_code == 400
+    assert client.get(f"{URL}/items", {"limit": 500}).status_code == 422
+    assert client.get(f"{URL}/items", {"channel": "FOUNDATION"}).json()["items"] == []
+
+
+def test_feed_queries_do_not_grow_with_items(client, auth, django_assert_max_num_queries):
+    for n in range(30):
+        make_item(f"t{n}", tags=["a", "b"])
+    with django_assert_max_num_queries(12):
+        assert len(client.get(f"{URL}/items", {"limit": 30}, **auth).json()["items"]) == 30
+
+
+# --- Signed in ----------------------------------------------------------------------
+
+
+def test_signing_in_opens_signed_in_items_and_membership_opens_members_items(client, auth, items):
+    assert client.get(f"{URL}/channels/MASTER/items/for-the-signed-in", **auth).status_code == 200
+    assert client.get(f"{URL}/channels/INNER_SPACE/items/inner-study", **auth).status_code == 403
+    memberships.grant(Account.objects.get().person, Program.INNER_SPACE, source=Membership.Source.OFFICE)
+    assert client.get(f"{URL}/channels/INNER_SPACE/items/inner-study", **auth).status_code == 200
+
+
+def test_save_progress_and_continue(client, auth, items):
+    talk = items["public"]
+    assert client.put(f"{URL}/items/{talk.id}/saved", **auth).status_code == 204
+    assert [c["slug"] for c in client.get(f"{URL}/me/saved", **auth).json()] == ["public-talk"]
+    assert by_slug(client.get(f"{URL}/items", **auth).json()["items"])["public-talk"]["saved"] is True
+
+    r = client.put(f"{URL}/items/{talk.id}/progress", {"position_sec": 300}, content_type="application/json", **auth)
+    assert r.json()["position_sec"] == 300
+    cont = client.get(f"{URL}/me/continue", **auth).json()
+    assert [(c["slug"], c["position_sec"]) for c in cont] == [("public-talk", 300)]
+
+    members = items["members"]
+    r = client.put(f"{URL}/items/{members.id}/progress", {"position_sec": 1}, content_type="application/json", **auth)
+    assert r.status_code == 403
+
+    assert client.delete(f"{URL}/items/{talk.id}/saved", **auth).status_code == 204
+    assert client.get(f"{URL}/me/saved", **auth).json() == []
+
+
+def test_personal_endpoints_need_a_token(client, items):
+    talk = items["public"]
+    assert client.put(f"{URL}/items/{talk.id}/saved").status_code == 401
+    assert client.get(f"{URL}/me/saved").status_code == 401
+
+
+def test_dismissing_announcements(client, auth):
+    note = make_item("retreat-dates", type="ANNOUNCEMENT", channel=Channel.FOUNDATION, video=False,
+                     link_url="https://example.org/retreat", link_label="Details")
+    listed = client.get(f"{URL}/announcements", **auth).json()
+    assert [(a["slug"], a["link_label"]) for a in listed] == [("retreat-dates", "Details")]
+    assert client.post(f"{URL}/announcements/{note.id}/dismiss", **auth).status_code == 204
+    assert client.get(f"{URL}/announcements", **auth).json() == []
+    assert len(client.get(f"{URL}/announcements").json()) == 1  # guests cannot dismiss
+
+
+# --- Events, campaigns, site blocks --------------------------------------------------------
+
+
+def test_events_and_rsvp(client, sms_outbox, auth):
+    make_event("retreat", capacity=1, location="Accra")
+    make_event("last-year", days=-300)
+    assert [e["slug"] for e in client.get("/v1/events").json()] == ["retreat"]
+    assert [e["slug"] for e in client.get("/v1/events", {"when": "past"}).json()] == ["last-year"]
+
+    r = client.put("/v1/events/retreat/rsvp", {"status": "GOING"}, content_type="application/json", **auth)
+    assert r.json() == {"status": "GOING", "going_count": 1}
+    event = client.get("/v1/events/retreat", **auth).json()
+    assert (event["my_rsvp"], event["spots_left"], event["going_count"]) == ("GOING", 0, 1)
+
+    other = {"HTTP_AUTHORIZATION": f"Bearer {sign_up(client, sms_outbox, phone='+233201112222')}"}
+    full = client.put("/v1/events/retreat/rsvp", {"status": "GOING"}, content_type="application/json", **other)
+    assert full.status_code == 409
+    assert client.put("/v1/events/retreat/rsvp", {"status": "MAYBE"}, content_type="application/json", **other).status_code == 422
+
+
+def test_campaigns(client):
+    Campaign.objects.create(slug="water", title="Clean water", status="ACTIVE", goal_amount_minor=500000, body="Wells.")
+    Campaign.objects.create(slug="done", title="Finished", status="CLOSED")
+    Campaign.objects.create(slug="idea", title="Not yet", status="DRAFT")
+    assert [c["slug"] for c in client.get("/v1/campaigns").json()] == ["water"]
+    assert client.get("/v1/campaigns/water").json()["body"] == "Wells."
+    assert client.get("/v1/campaigns/done").status_code == 200
+    assert client.get("/v1/campaigns/idea").status_code == 404
+
+
+def test_site_blocks(client):
+    SiteBlock.objects.create(site="FOUNDATION", kind="TESTIMONIAL", title="Abena", body="Life-changing.", status="PUBLISHED")
+    SiteBlock.objects.create(site="FOUNDATION", kind="TEAM_MEMBER", title="Kojo", status="PUBLISHED")
+    SiteBlock.objects.create(site="DR_JAN", kind="TESTIMONIAL", title="Yaw", status="PUBLISHED")
+    SiteBlock.objects.create(site="FOUNDATION", kind="TESTIMONIAL", title="Draft", status="DRAFT")
+    r = client.get(f"{URL}/site-blocks", {"site": "FOUNDATION", "kind": "TESTIMONIAL"})
+    assert [b["title"] for b in r.json()] == ["Abena"]
+    assert client.get(f"{URL}/site-blocks", {"site": "NOWHERE"}).status_code == 422

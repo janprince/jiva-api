@@ -9,16 +9,10 @@ apps/learning/services.py.
 
 from django.db import models
 
-from apps.core.models import Model, one_of
+from apps.core.models import Model, PublishStatus, one_of
 from apps.identity.models import Account
 from apps.media.models import MediaAsset
 from apps.memberships.models import Level, Program
-
-
-class PublishStatus(models.TextChoices):
-    DRAFT = "DRAFT", "Draft"
-    PUBLISHED = "PUBLISHED", "Published"
-    ARCHIVED = "ARCHIVED", "Archived"
 
 
 class CourseType(models.TextChoices):

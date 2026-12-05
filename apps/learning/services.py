@@ -14,16 +14,12 @@ The rules (carried over from drbaffourjan, src/data/lessons.ts):
   archived ones behave as if they did not exist.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
-
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q, QuerySet
 from django.utils import timezone
 
 from apps.identity.models import Account
-from apps.memberships.services import access_checker
-from apps.people.models import Person
+from apps.memberships import services as memberships
 
 from .models import Course, Lesson, LessonMedia, LessonPractice, LessonProgress, PublishStatus
 
@@ -34,17 +30,8 @@ class LessonLocked(Exception):
     """The viewer may see this lesson exists but not watch it."""
 
 
-@dataclass(frozen=True)
-class Viewer:
-    """Whoever is asking: an account, or nobody signed in."""
-
-    account: Account | None
-    can_access: Callable[[str, str | None], bool]
-
-    @classmethod
-    def of(cls, account: Account | None) -> "Viewer":
-        person: Person | None = account.person if account is not None else None
-        return cls(account=account, can_access=access_checker(person))
+class Viewer(memberships.Viewer):
+    """The viewer, with the course and lesson rules."""
 
     def course_locked(self, course: Course) -> bool:
         return not self.can_access(course.program.code, course.min_level or None)

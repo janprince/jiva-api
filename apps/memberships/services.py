@@ -5,6 +5,7 @@ saved in one database transaction.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 
 from django.db import transaction
@@ -139,3 +140,21 @@ def access_checker(person: Person | None) -> Callable[[str, str | None], bool]:
 
 def can_access(person: Person | None, program_code: str, min_level: str | None = None) -> bool:
     return access_checker(person)(program_code, min_level)
+
+
+@dataclass(frozen=True)
+class Viewer:
+    """Whoever is asking: a signed-in account, or nobody (a guest). Loads the
+    account's memberships once, so checking many courses or items is cheap."""
+
+    account: Account | None
+    can_access: Callable[[str, str | None], bool]
+
+    @classmethod
+    def of(cls, account: Account | None):
+        person = account.person if account is not None else None
+        return cls(account=account, can_access=access_checker(person))
+
+    @property
+    def is_signed_in(self) -> bool:
+        return self.account is not None

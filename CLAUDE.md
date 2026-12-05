@@ -20,9 +20,16 @@ decision changes.
   locks the row and writes a `membership_event` in the same transaction. Access
   decisions go through `services.can_access`. Never trust membership claims from
   a token or a client.
-- **Locked lessons never leak a playable id** (`provider_id`/`storage_key`).
-  Outlines are built without them; only `learning.services.playable_media`
-  returns them, and it raises `LessonLocked` first. Tests check the raw JSON.
+- **Locked lessons and content never leak a playable id or body**
+  (`provider_id`/`storage_key`, `content_item.body`). Lists are built without
+  them; only `learning.services.playable_media` and `content.services.open_item`
+  hand them out, and they raise `LessonLocked`/`ItemLocked` first. Tests check
+  the raw JSON.
+- **The viewer:** `memberships.services.Viewer.of(account_or_None)` loads
+  memberships once; pass it to the access functions instead of re-checking.
+- **Routes:** two path parameters in a row (`/items/{a}/{b}`) catch every
+  `/items/{id}/action` route too and answer 405; give detail routes a
+  distinct shape (`/channels/{channel}/items/{slug}`).
 - **Many access checks at once:** use `memberships.services.access_checker`
   (one query) rather than calling `can_access` in a loop.
 - **Auth for endpoints:** `api/security.py` (`bearer_auth`, or

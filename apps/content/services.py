@@ -1,0 +1,244 @@
+"""
+Content rules. The API and the staff portal both go through these functions.
+
+Who may open an item:
+- PUBLIC: everyone.
+- SIGNED_IN: anyone signed in.
+- PROGRAM_MEMBERS: current members of `visibility_program` (checked with the
+  same access check as courses).
+
+Feeds list items a viewer may not open, marked `locked`, with their title,
+summary and cover but never their body or playable ids. `open_item` is the only
+function that returns those, and it raises `ItemLocked` first.
+
+An item is live when it is PUBLISHED, its `published_at` has come, and its
+`ends_at` (announcements) has not passed.
+"""
+
+import uuid
+from datetime import datetime
+
+from django.db import transaction
+from django.db.models import Count, Prefetch, Q, QuerySet
+from django.utils import timezone
+
+from apps.memberships.services import Viewer
+
+from .models import (
+    Campaign, ContentItem, ContentMedia, ContentProgress, ContentTag, Dismissal, Event, EventRsvp, SavedItem,
+)
+
+PUBLISHED = ContentItem.Status.PUBLISHED
+Visibility = ContentItem.Visibility
+FEED_MAX = 50
+
+
+class ItemLocked(Exception):
+    """The viewer may see the item exists but not open it."""
+
+
+class RsvpRefused(Exception):
+    """The event is full, cancelled or not open for answers."""
+
+
+# --- Access ------------------------------------------------------------------------
+
+
+def item_locked(viewer: Viewer, item: ContentItem) -> bool:
+    if item.visibility == Visibility.PUBLIC:
+        return False
+    if item.visibility == Visibility.SIGNED_IN:
+        return not viewer.is_signed_in
+    return not viewer.can_access(item.visibility_program.code)
+
+
+# --- Reading items -----------------------------------------------------------------
+
+
+def live_items(now: datetime | None = None) -> QuerySet[ContentItem]:
+    now = now or timezone.now()
+    return (
+        ContentItem.objects.filter(status=PUBLISHED, published_at__lte=now, channel__is_active=True)
+        .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now))
+        .select_related("channel", "cover", "visibility_program")
+        .prefetch_related(
+            Prefetch("media", queryset=ContentMedia.objects.select_related("media_asset")),
+            Prefetch("content_tags", queryset=ContentTag.objects.select_related("tag")),
+        )
+    )
+
+
+def encode_cursor(item: ContentItem) -> str:
+    return f"{item.published_at.isoformat()}~{item.id}"
+
+
+def _after_cursor(qs: QuerySet, cursor: str) -> QuerySet:
+    """Raises ValueError for a cursor this API did not issue."""
+    published_at, _, item_id = cursor.partition("~")
+    at, item_id = datetime.fromisoformat(published_at), uuid.UUID(item_id)
+    return qs.filter(Q(published_at__lt=at) | Q(published_at=at, id__lt=item_id))
+
+
+def feed(*, channel: str | None = None, type: str | None = None, tag: str | None = None,
+         query: str | None = None, cursor: str | None = None, limit: int = 20) -> tuple[list[ContentItem], str | None]:
+    """Live items, newest first, a page at a time. Pass the returned cursor to
+    get the next page; None means there is no more."""
+    qs = live_items()
+    if channel:
+        qs = qs.filter(channel__code=channel)
+    if type:
+        qs = qs.filter(type=type)
+    if tag:
+        qs = qs.filter(content_tags__tag__slug=tag)
+    if query:
+        qs = qs.filter(Q(title__icontains=query) | Q(summary__icontains=query))
+    if cursor:
+        qs = _after_cursor(qs, cursor)
+    limit = max(1, min(limit, FEED_MAX))
+    items = list(qs.order_by("-published_at", "-id")[: limit + 1])
+    more = len(items) > limit
+    items = items[:limit]
+    return items, (encode_cursor(items[-1]) if more else None)
+
+
+def live_item(channel: str, slug: str) -> ContentItem | None:
+    return live_items().filter(channel__code=channel, slug=slug).select_related("author").first()
+
+
+def open_item(viewer: Viewer, item: ContentItem) -> ContentItem:
+    """The item with its body and media for someone allowed to open it."""
+    if item_locked(viewer, item):
+        raise ItemLocked(item.pk)
+    return item
+
+
+def primary_media(item: ContentItem):
+    """The main video or audio, whose thumbnail and duration describe the item
+    in lists. Safe to show when locked; never send its ids."""
+    for m in item.media.all():
+        if m.role == ContentMedia.Role.PRIMARY:
+            return m.media_asset
+    return None
+
+
+def announcements(viewer: Viewer) -> list[ContentItem]:
+    """Live announcements the viewer may open and has not dismissed."""
+    qs = live_items().filter(type=ContentItem.Type.ANNOUNCEMENT).order_by("-published_at")
+    if viewer.account is not None:
+        dismissed = Dismissal.objects.filter(account=viewer.account).values("content_item_id")
+        qs = qs.exclude(id__in=dismissed)
+    return [item for item in qs if not item_locked(viewer, item)]
+
+
+# --- Per-account state ---------------------------------------------------------------
+
+
+def state_for(viewer: Viewer, items) -> tuple[set, dict]:
+    """Which of `items` the viewer saved, and their progress: two queries."""
+    if viewer.account is None or not items:
+        return set(), {}
+    saved = set(SavedItem.objects.filter(account=viewer.account, content_item__in=items)
+                .values_list("content_item_id", flat=True))
+    progress = {p.content_item_id: p for p in ContentProgress.objects.filter(account=viewer.account, content_item__in=items)}
+    return saved, progress
+
+
+def set_saved(viewer: Viewer, item: ContentItem, saved: bool) -> None:
+    """Saving is allowed for locked items too: it is a bookmark, not access."""
+    if saved:
+        SavedItem.objects.get_or_create(account=viewer.account, content_item=item)
+    else:
+        SavedItem.objects.filter(account=viewer.account, content_item=item).delete()
+
+
+def saved_items(viewer: Viewer, limit: int = 100) -> list[ContentItem]:
+    ids = list(SavedItem.objects.filter(account=viewer.account).order_by("-created_at")
+               .values_list("content_item_id", flat=True)[:limit])
+    by_id = {i.id: i for i in live_items().filter(id__in=ids)}
+    return [by_id[i] for i in ids if i in by_id]
+
+
+@transaction.atomic
+def save_progress(viewer: Viewer, item: ContentItem, *, position_sec: int, completed: bool = False) -> ContentProgress:
+    """Same rules as lesson progress: one row per item, completion kept."""
+    if item_locked(viewer, item):
+        raise ItemLocked(item.pk)
+    progress, _ = ContentProgress.objects.select_for_update().get_or_create(account=viewer.account, content_item=item)
+    progress.position_sec = max(0, position_sec)
+    if completed and progress.completed_at is None:
+        progress.completed_at = timezone.now()
+    progress.save()
+    return progress
+
+
+def continue_watching(viewer: Viewer, limit: int = 10) -> list[tuple[ContentItem, ContentProgress]]:
+    rows = list(
+        ContentProgress.objects.filter(account=viewer.account, completed_at__isnull=True, position_sec__gt=0)
+        .order_by("-updated_at")[:limit]
+    )
+    by_id = {i.id: i for i in live_items().filter(id__in=[r.content_item_id for r in rows])}
+    return [(by_id[r.content_item_id], r) for r in rows if r.content_item_id in by_id]
+
+
+def dismiss(viewer: Viewer, item: ContentItem) -> None:
+    Dismissal.objects.get_or_create(account=viewer.account, content_item=item)
+
+
+# --- Events ----------------------------------------------------------------------------
+
+
+def published_events() -> QuerySet[Event]:
+    """Published and cancelled events (a cancelled event stays visible, marked
+    as cancelled), with the number of people going."""
+    return (
+        Event.objects.exclude(status=Event.Status.DRAFT)
+        .select_related("cover", "centre")
+        .annotate(going_count=Count("rsvps", filter=Q(rsvps__status=EventRsvp.Status.GOING)))
+    )
+
+
+def upcoming_events(now: datetime | None = None) -> QuerySet[Event]:
+    now = now or timezone.now()
+    return published_events().filter(Q(ends_at__gte=now) | Q(ends_at__isnull=True, starts_at__gte=now)).order_by("starts_at")
+
+
+def past_events(now: datetime | None = None) -> QuerySet[Event]:
+    now = now or timezone.now()
+    return published_events().filter(Q(ends_at__lt=now) | Q(ends_at__isnull=True, starts_at__lt=now)).order_by("-starts_at")
+
+
+def rsvps_for(viewer: Viewer, events) -> dict:
+    if viewer.account is None or not events:
+        return {}
+    rows = EventRsvp.objects.filter(person=viewer.account.person, event__in=events)
+    return {r.event_id: r.status for r in rows}
+
+
+@transaction.atomic
+def rsvp(viewer: Viewer, event: Event, status: str) -> EventRsvp:
+    """Answer an invitation. The event row is locked so two last-seat answers
+    cannot both get in when there is a capacity."""
+    event = Event.objects.select_for_update().get(pk=event.pk)
+    if event.status != Event.Status.PUBLISHED:
+        raise RsvpRefused("This event is not taking answers.")
+    person = viewer.account.person
+    current = EventRsvp.objects.filter(event=event, person=person).first()
+    if status == EventRsvp.Status.GOING and event.capacity is not None and (current is None or current.status != status):
+        going = EventRsvp.objects.filter(event=event, status=EventRsvp.Status.GOING).count()
+        if going >= event.capacity:
+            raise RsvpRefused("This event is full.")
+    answer, _ = EventRsvp.objects.update_or_create(event=event, person=person, defaults={"status": status})
+    return answer
+
+
+# --- Campaigns --------------------------------------------------------------------------
+
+
+def active_campaigns() -> QuerySet[Campaign]:
+    return Campaign.objects.filter(status=Campaign.Status.ACTIVE).select_related("cover")
+
+
+def visible_campaigns() -> QuerySet[Campaign]:
+    """Active and closed campaigns can be opened by link; drafts cannot."""
+    return Campaign.objects.exclude(status=Campaign.Status.DRAFT).select_related("cover")
+
