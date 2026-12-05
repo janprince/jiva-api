@@ -4,6 +4,7 @@ uses it. Sign-in itself is handled by allauth at /_allauth/; mobile apps send
 the access token it returns as `Authorization: Bearer <token>`.
 """
 
+from django.core.exceptions import ValidationError
 from ninja import NinjaAPI
 
 from .content import campaigns_router, events_router
@@ -11,6 +12,7 @@ from .content import router as content_router
 from .learning import router as learning_router
 from .me import router as me_router
 from .security import bearer_auth
+from .staff import router as staff_router
 
 api = NinjaAPI(
     title="JIVA API",
@@ -30,3 +32,15 @@ api.add_router("/learning", learning_router)
 api.add_router("/content", content_router)
 api.add_router("/events", events_router)
 api.add_router("/campaigns", campaigns_router)
+api.add_router("/staff", staff_router)
+
+
+@api.exception_handler(ValidationError)
+def validation_error(request, exc: ValidationError):
+    """Model validation (choices, unique slugs, database rules, phone numbers)
+    as 422, with the field at fault where there is one."""
+    if hasattr(exc, "error_dict"):
+        detail = [{"field": f, "message": m} for f, msgs in exc.message_dict.items() for m in msgs]
+    else:
+        detail = [{"field": None, "message": m} for m in exc.messages]
+    return api.create_response(request, {"detail": detail}, status=422)

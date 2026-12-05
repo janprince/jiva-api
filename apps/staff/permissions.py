@@ -1,0 +1,86 @@
+"""
+What each staff role may do. Roles are rows (`role`); their permissions are
+decided here, next to the code that checks them.
+
+A role assignment limited to a centre (a centre leader) only grants the
+people permissions, and only for people currently affiliated with that centre.
+"""
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from apps.identity.models import Account
+from apps.people.models import Person
+
+from .models import RoleAssignment
+
+
+class Perm(StrEnum):
+    PEOPLE_VIEW = "people.view"
+    PEOPLE_EDIT = "people.edit"
+    PEOPLE_PRIVATE = "people.private"  # care records
+    MEMBERSHIPS = "memberships.manage"
+    LEARNING = "learning.manage"  # courses, lessons, practices
+    CONTENT = "content.manage"  # content items, tags, website blocks
+    EVENTS = "events.manage"
+    CAMPAIGNS = "campaigns.manage"
+    CENTRES = "centres.manage"
+    TEAM = "team.manage"  # who has which role
+    AUDIT = "audit.view"
+
+
+ROLE_PERMISSIONS: dict[str, set[Perm]] = {
+    "ADMIN": set(Perm),
+    "ADMINISTRATOR": {
+        Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE, Perm.MEMBERSHIPS,
+        Perm.EVENTS, Perm.CAMPAIGNS, Perm.CENTRES, Perm.AUDIT,
+    },
+    "SECRETARY": {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE},
+    "MEDIA_OPERATIONS": {Perm.LEARNING, Perm.CONTENT, Perm.EVENTS},
+    "CENTRE_LEADER": {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT},
+}
+
+# The only permissions a centre-limited assignment can grant.
+CENTRE_SCOPED = {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT}
+# Roles that must be limited to a centre, and the only ones that may be.
+CENTRE_ROLES = {"CENTRE_LEADER"}
+
+
+@dataclass
+class StaffAccess:
+    account: Account
+    assignments: list[RoleAssignment]
+    # For each permission held: None means everywhere, otherwise the centre ids.
+    scopes: dict[Perm, set | None] = field(default_factory=dict)
+
+    @classmethod
+    def for_account(cls, account: Account) -> "StaffAccess":
+        assignments = list(account.role_assignments.select_related("role", "centre"))
+        scopes: dict[Perm, set | None] = {}
+        for a in assignments:
+            for perm in ROLE_PERMISSIONS.get(a.role.code, set()):
+                if a.centre_id is None:
+                    scopes[perm] = None
+                elif perm in CENTRE_SCOPED and scopes.get(perm, set()) is not None:
+                    scopes.setdefault(perm, set()).add(a.centre_id)
+        return cls(account=account, assignments=assignments, scopes=scopes)
+
+    @property
+    def is_staff(self) -> bool:
+        return bool(self.assignments)
+
+    def has(self, perm: Perm) -> bool:
+        return perm in self.scopes
+
+    def centres(self, perm: Perm) -> set | None:
+        """None: everywhere. Otherwise the centres the permission covers."""
+        return self.scopes[perm]
+
+    def people(self, perm: Perm = Perm.PEOPLE_VIEW):
+        """The people this staff member may see (or edit) with `perm`."""
+        qs = Person.objects.all()
+        centres = self.centres(perm)
+        if centres is None:
+            return qs
+        return qs.filter(centre_affiliations__centre_id__in=centres,
+                         centre_affiliations__left_at__isnull=True).distinct()

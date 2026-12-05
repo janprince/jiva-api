@@ -40,3 +40,23 @@ class RoleAssignment(Model):
                 fields=["account", "role", "centre"], nulls_distinct=False, name="role_assignment_once"
             ),
         ]
+
+
+class AuditLog(Model):
+    """Append-only record of every change staff make through the API: who,
+    what, the values before and after, and from where. `created_at` is when."""
+
+    actor = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    action = models.CharField(max_length=60, help_text="e.g. person.update, membership.grant.")
+    target_type = models.CharField(max_length=60, help_text="The table changed, e.g. person.")
+    target_id = models.UUIDField(null=True, blank=True)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        db_table = "audit_log"
+        indexes = [
+            models.Index(fields=["target_type", "target_id", "-created_at"], name="audit_log_by_target"),
+            models.Index(fields=["actor", "-created_at"], name="audit_log_by_actor"),
+        ]

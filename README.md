@@ -77,6 +77,29 @@ locked items (`locked: true`) without their body or video ids.
 | `PUT /v1/events/{slug}/rsvp` | required | `{"status": "GOING"}`; `409` when full or cancelled |
 | `GET /v1/campaigns`, `GET /v1/campaigns/{slug}` | optional | Active campaigns; closed ones open by link |
 
+## Staff portal (`/v1/staff`)
+
+Needs an access token from an account with a staff role (`401` without a token,
+`403` without a role or the permission). Start with `GET /v1/staff/me`: it lists
+the caller's roles and, for each permission, `null` (everywhere) or the centres
+it is limited to. Roles and their permissions: design doc, section 5.3.
+
+| Area | Endpoints |
+|---|---|
+| Caller, form choices | `GET /me`, `GET /lookups` |
+| People | `GET/POST /people` (search `q` by name, phone or email; `centre_id`, `program`, `has_account`), `GET/PATCH /people/{id}` |
+| Contact details | `POST /people/{id}/contact-points`, `PATCH/DELETE /people/{id}/contact-points/{point_id}` |
+| Care record | `PUT /people/{id}/care-record` |
+| Centres | `PUT/DELETE /people/{id}/centres/{centre_id}` (leaving keeps the row, with a date) |
+| Memberships | `POST /people/{id}/memberships/{program}/grant`, `/revoke`, `/level`; `GET …/history` |
+| Team, audit | `GET /team`, `POST /role-assignments`, `DELETE /role-assignments/{id}`, `GET /audit` |
+| Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`; `GET /events/{id}/rsvps` |
+
+Lists take `page` and `size` (max 200) and return `items` and `total`. Foreign
+keys are sent and returned as `…_id`. Validation problems return `422` with
+`detail: [{field, message}]`. Only drafts can be deleted (`409` otherwise:
+archive by setting the status).
+
 ## Layout
 
 ```
@@ -87,9 +110,9 @@ apps/people        person, contact_point, care_record
 apps/identity      account (the Django user), allauth adapter, SMS sending
 apps/community     centre, centre_affiliation
 apps/memberships   program, membership, membership_event, and the membership rules (services.py)
-apps/staff         role, role_assignment
 apps/media         media_asset (videos, audio, images, documents, wherever hosted)
 apps/learning      course, lesson, lesson_media, practice, lesson_practice, lesson_progress, and the access rules (services.py)
+apps/staff         role, role_assignment, audit_log, permissions per role (permissions.py), audit writing (audit.py)
 apps/content       channel, content_item, content_media, tag, content_tag, saved_item, content_progress,
                    dismissal, event, event_rsvp, campaign, site_block, and who may open what (services.py)
 ```

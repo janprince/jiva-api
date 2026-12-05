@@ -36,6 +36,16 @@ decision changes.
   `optional_bearer_auth` for things guests may see). Not allauth's class
   directly; its OpenAPI description is unusable for client generators.
 - **Staff access** needs a `role_assignment`; having an account is not enough.
+  Staff endpoints live in `api/staff/`, use `staff_auth`, and call
+  `require(request, Perm.X)` first. People queries go through
+  `request.staff.people(perm)` so centre leaders only reach their centre.
+- **Every staff write calls `apps.staff.audit.record`** with before/after
+  `snapshot`s, in the same transaction as the change.
+- **Editing endpoints come from `editable(...)`** in `api/staff/publishing.py`
+  (list, get, create, edit, delete, audited, validated with `full_clean`).
+  Add a model there rather than writing CRUD by hand; only drafts delete.
+- **Model `ValidationError` becomes 422** `{"detail": [{field, message}]}`
+  (handler in `api/v1.py`), so raise it rather than returning error bodies.
 - No app may use the label `account` (allauth owns it).
 
 ## Commands
