@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "apps.learning",
     "apps.content",
     "apps.payments",
+    "apps.legacy",
 ]
 
 MIDDLEWARE = [
@@ -90,6 +91,15 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"  # third-party apps only; o
 
 AUTH_USER_MODEL = "identity.Account"
 AUTHENTICATION_BACKENDS = ["allauth.account.auth_backends.AuthenticationBackend"]
+
+# New passwords use Django's default. The others verify passwords carried over
+# from the old systems (Django PBKDF2 from JCF and drbaffourjan, bcrypt from
+# drbaffourjan); Django re-hashes them with the default at the next sign-in.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+    "django.contrib.auth.hashers.BCryptPasswordHasher",
+]
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},

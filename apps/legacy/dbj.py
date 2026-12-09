@@ -1,0 +1,317 @@
+"""
+Importing drbaffourjan.com (Next.js, Supabase): students and their sign-in,
+payments, Inner Space memberships, courses, lessons, practices and progress.
+
+- Students sign in with the same email, and the same password where they
+  had one (Django PBKDF2 hashes from the earlier Django system, and bcrypt).
+  Google-only students sign in with an email code until Google sign-in is
+  built; it will find them by their verified email.
+- Phones were never verified there, so they are kept as contact details,
+  not for signing in.
+- Each module's title becomes its course's subtitle (design section 6).
+
+Not imported: lead subscribers (with the office features), sessions, OTPs,
+magic links and Auth.js tables (replaced by the new sign-in).
+"""
+
+from allauth.account.models import EmailAddress
+from django.contrib.auth.hashers import identify_hasher
+
+from apps.identity import contacts
+from apps.identity.models import Account
+from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, LessonProgress, Practice
+from apps.media.models import MediaAsset
+from apps.memberships import services as memberships
+from apps.memberships.models import Membership, Program
+from apps.payments import services as payments
+from apps.payments.models import Order, Price, Provider, Purpose, Recipient, Transaction
+from apps.people.models import ContactPoint, Person
+
+from . import clean
+from .run import Run
+
+PAYMENT_PROVIDERS = {"PAYSTACK": Provider.PAYSTACK, "STRIPE": Provider.STRIPE, "CASH": Provider.CASH}
+PAYMENT_STATUSES = {"SUCCESS": Order.Status.PAID, "PENDING": Order.Status.PENDING, "FAILED": Order.Status.FAILED,
+                    "REFUNDED": Order.Status.REFUNDED}
+MEMBERSHIP_STATUSES = {"ACTIVE": Membership.Status.ACTIVE, "EXPIRED": Membership.Status.EXPIRED,
+                       "CANCELED": Membership.Status.CANCELLED}
+COURSE_TYPES = {"MAIN_COURSE": "MAIN", "MINI_COURSE": "MINI", "SERIES": "SERIES", "PLAYLIST": "PLAYLIST",
+                "ARCHIVE": "ARCHIVE"}
+
+
+def run(src, ctx: Run, *, media_url: str) -> None:
+    students(src, ctx)
+    payments_(src, ctx)
+    inner_space(src, ctx)
+    courses(src, ctx, media_url)
+    practices(src, ctx)
+    progress(src, ctx)
+
+
+def _stamp(obj, created_at) -> None:
+    if created_at:
+        type(obj).objects.filter(pk=obj.pk).update(created_at=created_at)
+
+
+def _password(value) -> str | None:
+    """A hash Django can check, or None. bcrypt hashes ($2a$/$2b$) take
+    Django's 'bcrypt$' prefix."""
+    if not value:
+        return None
+    if value.startswith(("$2a$", "$2b$", "$2y$")):
+        value = "bcrypt$" + value
+    try:
+        identify_hasher(value)
+    except ValueError:
+        return None
+    return value
+
+
+def _account(ctx: Run, user_id) -> Account | None:
+    return ctx.get("users", user_id, Account)
+
+
+# --- Students ---------------------------------------------------------------------------
+
+
+def students(src, ctx: Run) -> None:
+    for u in src.table("users"):
+        if ctx.target_id("users", u["id"]):
+            continue
+        record = f"users:{u['id']}"
+        address = clean.email(u.get("email"))
+        existing = (ContactPoint.objects.filter(kind=ContactPoint.Kind.EMAIL, value=address, can_sign_in=True)
+                    .select_related("person__account").first() if address else None)
+        if existing:
+            account = existing.person.account
+            ctx.issue("merged", "Signs in with the same email as an account already imported; one person now.",
+                      record=record, person=account.person)
+        else:
+            given, family = clean.text(u.get("first_name"))[:150], clean.text(u.get("last_name"))[:150]
+            person = Person.objects.create(
+                given_name=given, family_name=family,
+                display_name="" if (given or family) else clean.text(u.get("name"))[:255],
+                legacy_id=f"dbj:{u['id']}",
+            )
+            account = Account(person=person)
+            password = _password(u.get("password"))
+            if password:
+                account.password = password
+            else:
+                account.set_unusable_password()
+                if u.get("password"):
+                    ctx.issue("password", "Its stored password is in a form we cannot check; the student signs "
+                              "in with an email code instead.", record=record, person=person)
+            account.save()
+            if address:
+                EmailAddress.objects.create(user=account, email=address, verified=bool(u.get("email_verified")),
+                                            primary=True)
+                contacts.sync_emails(account)
+            else:
+                ctx.issue("no email", "A student without a valid email: they cannot sign in until staff add one.",
+                          record=record, person=person)
+            if clean.text(u.get("phone")):
+                number, repaired = clean.phone(u["phone"])
+                if number:
+                    ContactPoint.objects.get_or_create(person=person, kind=ContactPoint.Kind.PHONE, value=number,
+                                                       defaults={"is_primary": True})
+                    ctx.count("contact_point (phone)")
+                    if repaired:
+                        ctx.issue("phone repaired", f"{u['phone']} was read as {number}; please check.",
+                                  record=record, person=person)
+                else:
+                    ctx.issue("phone unreadable", f"Not kept: {u['phone']}", record=record, person=person)
+            _stamp(person, u.get("created_at"))
+            ctx.count("account (students)")
+        if u.get("role") == "ADMIN":
+            ctx.issue("staff role", "A Sanctum admin on drbaffourjan.com: give them a staff role in the portal "
+                      "if they still need one (none is given automatically).", record=record, person=account.person)
+        ctx.remember("users", u["id"], account)
+
+
+def payments_(src, ctx: Run) -> None:
+    program = Program.objects.get(code=Program.INNER_SPACE)
+    prices = {p.currency: p for p in Price.objects.filter(program=program, is_active=True)}
+    for p in src.table("Payment"):
+        if ctx.target_id("Payment", p["id"]):
+            continue
+        record = f"Payment:{p['id']}"
+        provider = PAYMENT_PROVIDERS.get(p["provider"])
+        account = _account(ctx, p["userId"])
+        if provider is None or account is None:
+            ctx.issue("payment", f"Not imported: provider {p['provider']} or its student is unknown.", record=record)
+            continue
+        amount, currency = clean.minor(p["amount"]), (p.get("currency") or "GHS").upper()
+        price = prices.get(currency)
+        order = payments.import_order(
+            reference=f"DBJ-{p['id']}"[:40], purpose=Purpose.MEMBERSHIP, recipient=Recipient.DR_JAN,
+            amount_minor=amount, currency=currency, provider=provider,
+            status=PAYMENT_STATUSES.get(p["status"], Order.Status.PENDING), created_at=p["createdAt"],
+            provider_ref=clean.text(p.get("providerRef")), paid_at=p["createdAt"], person=account.person,
+            program=program, price=price if price and price.amount_minor == amount else None,
+            raw={"legacy": record},
+        )
+        ctx.remember("Payment", p["id"], order)
+        ctx.count("order (Inner Space payments)")
+
+
+def inner_space(src, ctx: Run) -> None:
+    levels = {u["id"]: u.get("accessLevel") for u in src.table("users")}
+    for m in src.table("Membership"):
+        if ctx.target_id("Membership", m["id"]):
+            continue
+        account = _account(ctx, m["userId"])
+        status = MEMBERSHIP_STATUSES.get(m["status"])
+        if account is None or status is None:
+            ctx.count("skipped: memberships without a student or with status FREE")
+            continue
+        payment = None
+        if m.get("provider") in PAYMENT_PROVIDERS and m.get("providerRef"):
+            payment = Transaction.objects.filter(provider=PAYMENT_PROVIDERS[m["provider"]],
+                                                 provider_ref=m["providerRef"]).first()
+        membership = memberships.import_membership(
+            account.person, Program.INNER_SPACE, status=status, started_at=m["startedAt"],
+            expires_at=m.get("expiresAt"), level=levels.get(m["userId"]) or None, payment=payment,
+            note=f"Imported from drbaffourjan.com (membership {m['id']}"
+                 f"{', paid through ' + m['provider'] if m.get('provider') else ''})",
+        )
+        ctx.remember("Membership", m["id"], membership)
+        ctx.count("membership (Inner Space)")
+
+
+# --- Learning ---------------------------------------------------------------------------
+
+
+def _video(ctx: Run, key: str, provider, video_id, *, language: str, duration, thumbnail: str, title: str):
+    if not (provider and clean.text(video_id)):
+        return None
+    asset, created = MediaAsset.objects.get_or_create(
+        legacy_id=key[:100],
+        defaults=dict(kind=MediaAsset.Kind.VIDEO, provider=provider, provider_id=clean.text(video_id),
+                      language=language, duration_sec=duration, thumbnail=thumbnail, title=title[:200],
+                      is_private=True),
+    )
+    if created:
+        ctx.count("media_asset (videos)")
+    return asset
+
+
+def _image(ctx: Run, base_url: str, path, title: str):
+    path = clean.text(path)
+    if not path:
+        return None
+    asset, created = MediaAsset.objects.get_or_create(
+        legacy_id=f"dbj:file:{path}"[:100],
+        defaults=dict(kind=MediaAsset.Kind.IMAGE, provider=MediaAsset.Provider.R2, storage_key=path,
+                      thumbnail=clean.public_url(base_url, path), title=title[:200]),
+    )
+    if created:
+        ctx.count("media_asset (images)")
+    return asset
+
+
+def courses(src, ctx: Run, media_url: str) -> None:
+    program = Program.objects.get(code=Program.INNER_SPACE)
+    modules = {m["id"]: m for m in src.table("Module")}
+    by_course = {}
+    for m in modules.values():
+        by_course.setdefault(m["courseId"], []).append(m)
+    taken_slugs = set(Course.objects.values_list("slug", flat=True))
+
+    for c in src.table("Course"):
+        course = ctx.get("Course", c["id"], Course)
+        if course is None:
+            title = clean.text(c["title"])[:200]
+            module_titles = [clean.text(m["title"]) for m in sorted(by_course.get(c["id"], []), key=lambda m: m["order"])]
+            subtitle = next((t for t in module_titles if t and t.lower() != title.lower()), "")
+            slug = clean.text(c.get("slug")) or ""
+            slug = slug if slug and slug not in taken_slugs else clean.unique_slug(slug or title, taken_slugs)
+            taken_slugs.add(slug)
+            course = Course.objects.create(
+                program=program, slug=slug, title=title, subtitle=subtitle[:200],
+                description=clean.text(c.get("description")), cover=_image(ctx, media_url, c.get("thumbnail"), title),
+                type=COURSE_TYPES.get(c["type"], "MAIN"), min_level=c.get("accessLevel") or "",
+                is_sequential=bool(c.get("isSequential")), position=c.get("sortOrder") or 1000,
+                status=Course.Status.PUBLISHED if c.get("isPublished") else Course.Status.DRAFT,
+                legacy_id=f"dbj:{c['id']}",
+            )
+            _stamp(course, c.get("createdAt"))
+            ctx.remember("Course", c["id"], course)
+            ctx.count("course")
+            if len(module_titles) > 1:
+                ctx.issue("course modules", f"'{title}' had {len(module_titles)} modules; their lessons are now one "
+                          "list (courses have no modules).", record=f"Course:{c['id']}")
+        _lessons(src, ctx, course, [m["id"] for m in by_course.get(c["id"], [])], modules, media_url)
+
+
+def _lessons(src, ctx: Run, course: Course, module_ids: list, modules: dict, media_url: str) -> None:
+    rows = [lesson for lesson in src.table("Lesson") if lesson["moduleId"] in module_ids]
+    # Lessons keep their order across modules: module order first, then lesson order.
+    rows.sort(key=lambda r: (modules[r["moduleId"]]["order"], r["order"]))
+    taken = set(course.lessons.values_list("slug", flat=True))
+    for position, row in enumerate(rows, start=1):
+        if ctx.target_id("Lesson", row["id"]):
+            continue
+        title = clean.text(row["title"])[:200]
+        slug = clean.text(row.get("slug"))
+        slug = slug if slug and slug not in taken else clean.unique_slug(slug or title, taken)
+        taken.add(slug)
+        lesson = Lesson.objects.create(
+            course=course, slug=slug, title=title, summary=clean.text(row.get("description")),
+            notes=(row.get("summary") or "").strip(), position=position, is_preview=bool(row.get("isPreview")),
+            status=Lesson.Status.PUBLISHED, legacy_id=f"dbj:{row['id']}",
+        )
+        thumbnail = clean.public_url(media_url, row.get("thumbnail"))
+        for language, video_id in (("en", row.get("videoId")), ("tw", row.get("twiVideoId"))):
+            asset = _video(ctx, f"dbj:lesson:{row['id']}:{language}", row.get("videoProvider"), video_id,
+                           language=language, duration=row.get("durationSec") if language == "en" else None,
+                           thumbnail=thumbnail, title=title)
+            if asset:
+                LessonMedia.objects.create(lesson=lesson, media_asset=asset, language=language)
+        ctx.remember("Lesson", row["id"], lesson)
+        ctx.count("lesson")
+
+
+def practices(src, ctx: Run) -> None:
+    for p in src.table("Practice"):
+        if ctx.target_id("Practice", p["id"]):
+            continue
+        title = clean.text(p["title"])[:200]
+        practice = Practice.objects.create(
+            slug=p["slug"][:120], title=title, summary=clean.text(p.get("summary")),
+            instructions=(p.get("instructions") or "").strip(),
+            media_asset=_video(ctx, f"dbj:practice:{p['id']}", p.get("videoProvider"), p.get("videoId"),
+                               language="en", duration=p.get("durationSec"), thumbnail=clean.text(p.get("thumbnail")),
+                               title=title),
+            status=Practice.Status.PUBLISHED if p.get("isPublished") else Practice.Status.DRAFT,
+            legacy_id=f"dbj:{p['id']}",
+        )
+        _stamp(practice, p.get("createdAt"))
+        ctx.remember("Practice", p["id"], practice)
+        ctx.count("practice")
+    for lp in src.table("LessonPractice"):
+        key = f"{lp['lessonId']}:{lp['practiceId']}"
+        if ctx.target_id("LessonPractice", key):
+            continue
+        lesson, practice = ctx.get("Lesson", lp["lessonId"], Lesson), ctx.get("Practice", lp["practiceId"], Practice)
+        if not (lesson and practice):
+            ctx.issue("lesson practice", "Links a lesson or practice that was not imported.", record=f"LessonPractice:{key}")
+            continue
+        link = LessonPractice.objects.create(lesson=lesson, practice=practice, starts_at_sec=lp.get("startsAtSec"),
+                                             position=lp.get("order") or 0)
+        ctx.remember("LessonPractice", key, link)
+        ctx.count("lesson_practice")
+
+
+def progress(src, ctx: Run) -> None:
+    for p in src.table("LessonProgress"):
+        if ctx.target_id("LessonProgress", p["id"]):
+            continue
+        account, lesson = _account(ctx, p["userId"]), ctx.get("Lesson", p["lessonId"], Lesson)
+        if not (account and lesson):
+            ctx.count("skipped: progress for a missing student or lesson")
+            continue
+        row = LessonProgress.objects.create(account=account, lesson=lesson, position_sec=max(0, p.get("lastPositionSec") or 0),
+                                            completed_at=p.get("updatedAt") if p.get("completed") else None)
+        ctx.remember("LessonProgress", p["id"], row)
+        ctx.count("lesson_progress")

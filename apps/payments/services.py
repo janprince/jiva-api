@@ -391,3 +391,53 @@ def campaign_totals(campaigns) -> dict:
                .values("transaction__order__campaign_id").annotate(total=Sum("amount_minor")))
     refunded = {r["transaction__order__campaign_id"]: r["total"] for r in refunds}
     return {r["order__campaign_id"]: (r["total"] - refunded.get(r["order__campaign_id"], 0), r["gifts"]) for r in rows}
+
+
+# --- Import from the old systems (apps/legacy) ------------------------------------------
+
+
+@transaction.atomic
+def import_order(
+    *,
+    reference: str,
+    purpose: str,
+    recipient: str,
+    amount_minor: int,
+    currency: str,
+    provider: str,
+    status: str,
+    created_at: datetime,
+    provider_ref: str = "",
+    paid_at: datetime | None = None,
+    person: Person | None = None,
+    program: Program | None = None,
+    price: Price | None = None,
+    campaign: Campaign | None = None,
+    email: str = "",
+    note: str = "",
+    donor: Donor | None = None,
+    raw: dict | None = None,
+) -> Order:
+    """A payment as it stood in an old system: the order, and its transaction
+    when the money was received. Gives nothing: memberships are imported as
+    they stood (memberships.services.import_membership)."""
+    order = Order(
+        reference=reference, person=person, purpose=purpose, recipient=recipient, program=program, price=price,
+        campaign=campaign, amount_minor=amount_minor, currency=currency, provider=provider, email=email[:254],
+        status=status, paid_at=paid_at if status in (Status.PAID, Status.REFUNDED) else None, note=note,
+    )
+    order.full_clean()
+    order.save()
+    Order.objects.filter(pk=order.pk).update(created_at=created_at)
+    if donor:
+        DonationDetail.objects.create(order=order, donor_name=donor.name[:150], donor_email=donor.email[:254],
+                                      donor_phone=donor.phone[:40], is_anonymous=donor.is_anonymous, message=donor.message)
+    if status in (Status.PAID, Status.REFUNDED):
+        txn = Transaction.objects.create(
+            order=order, provider=provider, provider_ref=provider_ref or reference, amount_minor=amount_minor,
+            currency=currency, verified_at=paid_at or created_at, raw=raw or {},
+            status=Transaction.Status.REFUNDED if status == Status.REFUNDED else Transaction.Status.SUCCEEDED,
+        )
+        if status == Status.REFUNDED:
+            Refund.objects.create(transaction=txn, amount_minor=amount_minor, reason="Refunded in the old system")
+    return order

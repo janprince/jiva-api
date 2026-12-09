@@ -55,6 +55,13 @@ decision changes.
 - **Provider calls go through `apps/payments/providers/`** (`start_checkout`,
   `fetch`, `parse_webhook`); tests replace their `request` function with the
   fakes in `apps/payments/tests/fakes.py`, so no test reaches a provider.
+- **The old databases are read-only to us.** `apps/legacy` reads them only
+  through `sources.Source` (a checked `READ ONLY` transaction); never write to
+  them. Imports go through the same services as the API
+  (`memberships.services.import_membership`, `payments.services.import_order`)
+  and record each row in `legacy_record`, so a second run imports nothing.
+  Never print people's details from the old data: counts to the console,
+  issues to the `--report` file. Tests use `FakeSource`.
 - No app may use the label `account` (allauth owns it).
 
 ## Commands

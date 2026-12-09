@@ -3,10 +3,12 @@ name = "jiva-api"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "bcrypt>=5.1.0",
     "django>=6.0,<6.1",
     "django-allauth[headless-spec,socialaccount]>=65.23.1",
     "django-environ>=0.14.0",
     "django-ninja>=1.8.0",
+    "markdownify>=1.2.4",
     "phonenumbers>=9.0.45",
     "psycopg[binary,pool]>=3.3.9",
     "pyjwt[crypto]>=2.15.1",

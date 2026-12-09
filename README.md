@@ -143,4 +143,23 @@ apps/content       channel, content_item, content_media, tag, content_tag, saved
                    dismissal, event, event_rsvp, campaign, site_block, and who may open what (services.py)
 apps/payments      price, order, donation_detail, transaction, refund, webhook_event; the payment rules
                    (services.py) and the Paystack and Stripe clients (providers/)
+apps/legacy        legacy_record and the import of the old systems (jcf.py, dbj.py, clean.py)
 ```
+
+## Importing the old systems
+
+```
+LEGACY_JCF_DATABASE_URL=… LEGACY_DBJ_DATABASE_URL=… \
+LEGACY_JCF_MEDIA_URL=https://… LEGACY_DBJ_MEDIA_URL=https://… \
+uv run python manage.py import_legacy --dry-run --report /somewhere/private/report.csv
+```
+
+- Reads the JCF portal and drbaffourjan.com databases in read-only transactions;
+  it refuses a connection that is not read-only.
+- Each system lands in one transaction; `--dry-run` rolls everything back.
+- Running it again skips what is already imported (`legacy_record`), so it can
+  resume. `--only jcf|dbj` imports one system.
+- The console shows counts only. Issues for staff (repaired or unreadable
+  phones, possible duplicates, roles to check) name people, so they go only to
+  the `--report` CSV: keep it out of the repository.
+- What is imported, and what is left for the office features: design doc section 6.

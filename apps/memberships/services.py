@@ -99,6 +99,32 @@ def grant(
 
 
 @transaction.atomic
+def import_membership(
+    person: Person,
+    program_code: str,
+    *,
+    status: str,
+    started_at: datetime,
+    expires_at: datetime | None = None,
+    level: str | None = None,
+    note: str = "",
+    payment=None,
+) -> Membership:
+    """A membership carried over from an earlier system, as it stood there
+    (apps/legacy). Recorded as IMPORTED in its history."""
+    program = Program.objects.get(code=program_code)
+    m = _locked(person, program)
+    before = _snapshot(m)
+    m = m or Membership(person=person, program=program)
+    m.status, m.source, m.started_at, m.expires_at = status, Source.IMPORT, started_at, expires_at
+    if program.has_levels:
+        m.level = level or m.level or Level.BEGINNER
+    m.save()
+    _record(m, Event.IMPORTED, before, None, note, payment)
+    return m
+
+
+@transaction.atomic
 def revoke(person: Person, program_code: str, *, actor: Account | None = None, note: str = "") -> Membership:
     m = _locked(person, Program.objects.get(code=program_code))
     if m is None:
