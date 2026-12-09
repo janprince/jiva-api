@@ -125,6 +125,10 @@ class Order(Model):
     created_by = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
                                    help_text="The staff member, for payments recorded by the office.")
     note = models.TextField(blank=True)
+    # Guest membership checkout: the SHA-256 of the key handed to the browser
+    # that started it. That browser (and only it) is signed in once the payment
+    # creates the account. Cleared when used.
+    checkout_key_hash = models.CharField(max_length=64, blank=True)
 
     class Meta:
         db_table = "order"
@@ -167,6 +171,23 @@ class DonationDetail(Model):
 
     class Meta:
         db_table = "donation_detail"
+
+
+class OrderBuyer(Model):
+    """Who is buying a membership without being signed in, as they told us at
+    checkout. On payment they become (or are matched to) a person and account."""
+
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name="buyer")
+    email = models.CharField(max_length=254)
+    given_name = models.CharField(max_length=150)
+    family_name = models.CharField(max_length=150, blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    # True when this payment made a new person and account (so the browser that
+    # paid may be signed in); False when the email was already someone's.
+    created_account = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "order_buyer"
 
 
 # --- Transactions ----------------------------------------------------------------------

@@ -1,0 +1,3 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}Your account is ready. You can sign in any time with this email: we'll send you a 6-digit code.
+
+We're glad you're here.{% endautoescape %}{% endblock content %}

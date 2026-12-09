@@ -17,7 +17,7 @@ from .test_signup_and_me import sign_up
 pytestmark = pytest.mark.django_db
 URL = "/v1/staff"
 JSON = {"content_type": "application/json"}
-_phones = iter(f"+23324412{n:04d}" for n in range(1000, 2000))
+_emails = iter(f"staff{n}@example.com" for n in range(1000, 2000))
 
 
 @pytest.fixture
@@ -25,9 +25,11 @@ def staff(client, sms_outbox):
     """staff("SECRETARY") signs up a new account with that role and returns its headers."""
 
     def make(role: str | None, *, centre=None, name="Staff"):
-        phone = next(_phones)
-        token = sign_up(client, sms_outbox, phone=phone, given_name=name)
-        account = Account.objects.get(person__contact_points__value=phone)
+        email = next(_emails)
+        token = sign_up(client, sms_outbox, email=email, given_name=name)
+        account = Account.objects.get(person__contact_points__value=email)
+        # Tests below name staff by first name only.
+        type(account.person).objects.filter(pk=account.person_id).update(family_name="")
         if role:
             RoleAssignment.objects.create(account=account, role=Role.objects.get(code=role), centre=centre)
         headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}

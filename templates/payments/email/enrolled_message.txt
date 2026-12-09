@@ -1,0 +1,9 @@
+{% extends "account/email/base_message.txt" %}
+{% block content %}{% autoescape off %}Thank you. Your payment of {{ amount }} is received and {{ program }} is now open to you.
+
+Sign in with this link (it works once, for 30 minutes):
+{{ link }}
+
+After that, sign in any time with this email address; we will send you a code.
+
+Your reference: {{ reference }}{% endautoescape %}{% endblock content %}

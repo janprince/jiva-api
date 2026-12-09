@@ -5,7 +5,7 @@ requires-python = ">=3.14"
 dependencies = [
     "bcrypt>=5.1.0",
     "django>=6.0,<6.1",
-    "django-allauth[headless-spec,socialaccount]>=65.23.1",
+    "django-allauth[headless-spec,socialaccount]==65.23.1",
     "django-environ>=0.14.0",
     "django-ninja>=1.8.0",
     "markdownify>=1.2.4",

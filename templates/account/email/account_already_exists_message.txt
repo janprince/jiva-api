@@ -1,0 +1,5 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}Someone tried to sign up with {{ email }}, but an account already uses this email.
+
+Sign in instead: ask for a sign-in code with this email, or use your password if you set one.
+
+If this wasn't you, you can ignore this email.{% endautoescape %}{% endblock content %}

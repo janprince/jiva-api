@@ -18,15 +18,15 @@ pytestmark = pytest.mark.django_db
 URL = "/v1/payments"
 JSON = {"content_type": "application/json"}
 RETURN = "https://drbaffourjan.com/inner-space/welcome"
-_phones = iter(f"+23324413{n:04d}" for n in range(1000, 2000))
+_emails = iter(f"payer{n}@example.com" for n in range(1000, 2000))
 
 
 @pytest.fixture
 def member(client, sms_outbox):
     """A signed-in person's headers (and their account under "account")."""
-    phone = next(_phones)
-    token = sign_up(client, sms_outbox, phone=phone, given_name="Ama")
-    return {"HTTP_AUTHORIZATION": f"Bearer {token}"}, Account.objects.get(person__contact_points__value=phone)
+    email = next(_emails)
+    token = sign_up(client, sms_outbox, email=email, given_name="Ama")
+    return {"HTTP_AUTHORIZATION": f"Bearer {token}"}, Account.objects.get(person__contact_points__value=email)
 
 
 def checkout(client, body, headers=None):
@@ -140,9 +140,9 @@ def test_campaigns_show_what_was_raised(client, paystack):
 @pytest.fixture
 def admin(client, sms_outbox):
     def make(role="ADMINISTRATOR"):
-        phone = next(_phones)
-        token = sign_up(client, sms_outbox, phone=phone, given_name="Esi")
-        account = Account.objects.get(person__contact_points__value=phone)
+        email = next(_emails)
+        token = sign_up(client, sms_outbox, email=email, given_name="Esi")
+        account = Account.objects.get(person__contact_points__value=email)
         RoleAssignment.objects.create(account=account, role=Role.objects.get(code=role))
         return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
     return make
@@ -177,7 +177,7 @@ def test_staff_record_an_office_payment_and_a_refund(client, admin, member):
     assert {a.action for a in AuditLog.objects.all()} >= {"order.record_payment", "refund.create"}
 
     found = client.get("/v1/staff/orders?q=MOMO-123", **staff).json()
-    assert found["total"] == 1 and found["items"][0]["person_name"] == "Ama"
+    assert found["total"] == 1 and found["items"][0]["person_name"] == "Ama Mensah"
 
 
 def test_staff_check_a_waiting_order_and_see_failed_webhooks(client, admin, paystack):

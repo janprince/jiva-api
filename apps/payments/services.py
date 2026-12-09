@@ -15,6 +15,8 @@ The flow:
    provider_ref) and the lock on the order make a second call harmless.
 """
 
+import hashlib
+import hmac
 import logging
 import secrets
 import urllib.parse
@@ -22,20 +24,25 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
 from apps.content.models import Campaign
-from apps.identity.models import Account
+from apps.core import mail
+from apps.identity import accounts, links
+from apps.identity.models import Account, SignInLinkPurpose
 from apps.memberships import services as memberships
 from apps.memberships.models import Level, Membership, Program
 from apps.people.models import ContactPoint, Person
+from apps.people.normalize import normalize_email
 
 from . import providers
 from .models import (
-    OFFICE_PROVIDERS, ONLINE_PROVIDERS, DonationDetail, Order, Price, Provider, Purpose, Recipient, Refund,
-    Transaction, WebhookEvent,
+    OFFICE_PROVIDERS, ONLINE_PROVIDERS, DonationDetail, Order, OrderBuyer, Price, Provider, Purpose, Recipient,
+    Refund, Transaction, WebhookEvent,
 )
 from .providers import ProviderPayment
 
@@ -54,6 +61,16 @@ class PaymentUnavailable(Exception):
 class PaymentMismatch(Exception):
     """A provider reports a payment that does not match its order. Nothing is
     given; staff must look at it (and probably refund)."""
+
+
+@dataclass
+class Buyer:
+    """A guest buying a membership (drbaffourjan.com's pay-first checkout)."""
+
+    email: str
+    given_name: str
+    family_name: str = ""
+    phone: str = ""
 
 
 @dataclass
@@ -115,6 +132,22 @@ def _check_gift_amount(amount_minor: int | None, currency: str) -> int:
     return amount_minor
 
 
+def _hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _check_buyer(buyer: Buyer) -> Buyer:
+    try:
+        validate_email(buyer.email.strip())
+    except ValidationError:
+        raise CheckoutRefused("Give a valid email address") from None
+    given = buyer.given_name.strip()
+    if len(given) < 2:
+        raise CheckoutRefused("Give your first name")
+    return Buyer(email=normalize_email(buyer.email), given_name=given[:150],
+                 family_name=buyer.family_name.strip()[:150], phone=buyer.phone.strip()[:40])
+
+
 def _lifetime_member(person: Person, program: Program) -> bool:
     m = memberships.current_membership(person, program.code)
     return bool(m and m.expires_at is None)
@@ -131,20 +164,28 @@ def create_order(
     amount_minor: int | None = None,
     email: str = "",
     donor: Donor | None = None,
+    buyer: Buyer | None = None,
 ) -> Order:
     """An online order, waiting for checkout. Membership prices come from
-    `price`; gift amounts from the giver, within limits."""
+    `price`; gift amounts from the giver, within limits. A guest buying a
+    membership gives `buyer`; read the one-time checkout key from
+    `order.checkout_key` straight after (only its hash is stored)."""
     provider = provider_for(currency)
     order = Order(reference=new_reference(), person=person, purpose=purpose, currency=currency, provider=provider)
 
     if purpose == Purpose.MEMBERSHIP:
-        if person is None:
-            raise CheckoutRefused("Sign in to buy a membership")
+        if person is None and buyer is None:
+            raise CheckoutRefused("Sign in, or give your name and email, to buy a membership")
         price = active_prices(program_code).filter(currency=currency).first()
         if price is None:
             raise CheckoutRefused(f"No {program_code} price in {currency}")
-        if _lifetime_member(person, price.program):
+        if person is not None and _lifetime_member(person, price.program):
             raise CheckoutRefused("You already have lifetime access")
+        if person is None:
+            buyer = _check_buyer(buyer)
+            existing = accounts.account_for_email(buyer.email)
+            if existing is not None and _lifetime_member(existing.person, price.program):
+                raise CheckoutRefused("This email already has lifetime access. Sign in instead.")
         order.program, order.price = price.program, price
         order.amount_minor, order.recipient = price.amount_minor, price.recipient
     elif purpose == Purpose.DONATION:
@@ -158,9 +199,17 @@ def create_order(
     else:
         raise CheckoutRefused(f"{purpose} payments are not offered online")
 
-    order.email = receipt_email(person, email or (donor.email if donor else ""))
+    order.email = receipt_email(person, email or (donor.email if donor else "") or (buyer.email if buyer else ""))
+    checkout_key = ""
+    if purpose == Purpose.MEMBERSHIP and person is None:
+        checkout_key = secrets.token_urlsafe(32)
+        order.checkout_key_hash = _hash(checkout_key)
     order.full_clean()
     order.save()
+    order.checkout_key = checkout_key
+    if purpose == Purpose.MEMBERSHIP and person is None:
+        OrderBuyer.objects.create(order=order, email=buyer.email, given_name=buyer.given_name,
+                                  family_name=buyer.family_name, phone=buyer.phone)
     if purpose in (Purpose.DONATION, Purpose.OFFERING) and donor:
         DonationDetail.objects.create(
             order=order, donor_name=donor.name[:150], donor_email=donor.email[:254], donor_phone=donor.phone[:40],
@@ -213,8 +262,55 @@ def confirm(payment: ProviderPayment, *, recorded_by: Account | None = None) -> 
         )
         order.status, order.paid_at = Status.PAID, payment.paid_at or timezone.now()
         order.save(update_fields=["status", "paid_at", "updated_at"])
+        _claim_for_buyer(order)
         _fulfil(order, txn, recorded_by)
         return order
+
+
+def _claim_for_buyer(order: Order) -> None:
+    """A guest's membership payment: find or make their person and account,
+    then email the receipt with a one-time sign-in link (after commit, once:
+    confirm only gets here for the first record of a payment)."""
+    if order.purpose != Purpose.MEMBERSHIP or order.person_id is not None:
+        return
+    buyer = OrderBuyer.objects.filter(order=order).first()
+    if buyer is None:
+        return
+    person, account, created = accounts.person_for_buyer(
+        email=buyer.email, given_name=buyer.given_name, family_name=buyer.family_name, phone=buyer.phone)
+    order.person = person
+    order.save(update_fields=["person", "updated_at"])
+    buyer.created_account = created
+    buyer.save(update_fields=["created_account", "updated_at"])
+    link = links.create(account, buyer.email, SignInLinkPurpose.CHECKOUT)
+    context = {"name": person.given_name, "program": order.program.name, "reference": order.reference,
+               "amount": f"{order.currency} {order.amount_minor / 100:,.2f}", "link": link}
+    transaction.on_commit(lambda: _send_enrolment(buyer.email, context))
+
+
+def _send_enrolment(email: str, context: dict) -> None:
+    try:
+        mail.send_templated("payments/email/enrolled", email, context)
+    except Exception:
+        logger.exception("The enrolment email could not be sent")
+
+
+@transaction.atomic
+def take_checkout_key(order: Order, key: str) -> Account | None:
+    """The account to sign in after a guest's paid checkout: only for the
+    browser holding the key, only once, and only when the payment made a new
+    account (an existing account's owner signs in with the emailed link)."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    if not key or not order.checkout_key_hash or order.status != Status.PAID:
+        return None
+    if not hmac.compare_digest(order.checkout_key_hash, _hash(key)):
+        return None
+    buyer = OrderBuyer.objects.filter(order=order).first()
+    Order.objects.filter(pk=order.pk).update(checkout_key_hash="", updated_at=timezone.now())
+    if buyer is None or not buyer.created_account or order.person_id is None:
+        return None
+    account = Account.objects.filter(person_id=order.person_id, is_active=True).first()
+    return account
 
 
 def _fulfil(order: Order, txn: Transaction, actor: Account | None) -> None:

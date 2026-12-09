@@ -28,13 +28,14 @@ class Perm(StrEnum):
     PAYMENTS = "payments.manage"  # orders, office payments, refunds, prices
     TEAM = "team.manage"  # who has which role
     AUDIT = "audit.view"
+    SMS = "sms.send"  # bulk SMS
 
 
 ROLE_PERMISSIONS: dict[str, set[Perm]] = {
     "ADMIN": set(Perm),
     "ADMINISTRATOR": {
         Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE, Perm.MEMBERSHIPS,
-        Perm.EVENTS, Perm.CAMPAIGNS, Perm.CENTRES, Perm.AUDIT, Perm.PAYMENTS,
+        Perm.EVENTS, Perm.CAMPAIGNS, Perm.CENTRES, Perm.AUDIT, Perm.PAYMENTS, Perm.SMS,
     },
     "SECRETARY": {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE},
     "MEDIA_OPERATIONS": {Perm.LEARNING, Perm.CONTENT, Perm.EVENTS},

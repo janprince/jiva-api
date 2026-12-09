@@ -19,8 +19,18 @@ from ..security import BearerAuth
 T = TypeVar("T")
 
 
+class PasswordChangeRequired(Exception):
+    """A staff account still on the password an admin gave it (403, with code
+    `password_change_required`; see api/v1.py)."""
+
+
 class StaffAuth(BearerAuth):
-    """A valid access token from an account with a staff role."""
+    """A valid access token from an account with a staff role, which has
+    chosen its own password (except where `allow_pending_password`)."""
+
+    def __init__(self, *args, allow_pending_password: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.allow_pending_password = allow_pending_password
 
     def __call__(self, request):
         result = super().__call__(request)
@@ -29,11 +39,15 @@ class StaffAuth(BearerAuth):
         access = StaffAccess.for_account(request.user)
         if not access.is_staff:
             raise HttpError(403, "This is for staff only.")
+        if request.user.must_change_password and not self.allow_pending_password:
+            raise PasswordChangeRequired
         request.staff = access
         return result
 
 
 staff_auth = StaffAuth()
+# For /staff/me only, so the portal can learn why everything else is refused.
+staff_auth_pending_password = StaffAuth(allow_pending_password=True)
 
 
 def require(request, *perms: Perm) -> StaffAccess:

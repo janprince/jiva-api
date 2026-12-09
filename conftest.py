@@ -10,9 +10,9 @@ import pytest  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _test_settings(settings):
-    settings.SMS_BACKEND = "apps.identity.sms.LocmemSMSBackend"
+    settings.SMS_BACKEND = "apps.messaging.sms.LocmemSMSBackend"
     settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
-    from apps.identity.sms import LocmemSMSBackend
+    from apps.messaging.sms import LocmemSMSBackend
 
     LocmemSMSBackend.outbox.clear()
 
@@ -22,8 +22,22 @@ def _test_settings(settings):
     cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _never_reach_arkesel(monkeypatch):
+    """No test may call the real Arkesel; the `arkesel` fixture replaces this."""
+    from apps.messaging import arkesel
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("A test tried to reach Arkesel; use the `arkesel` fixture.")
+
+    monkeypatch.setattr(arkesel, "request", refuse)
+
+
+pytest_plugins = ["apps.messaging.tests.fakes"]
+
+
 @pytest.fixture
 def sms_outbox():
-    from apps.identity.sms import LocmemSMSBackend
+    from apps.messaging.sms import LocmemSMSBackend
 
     return LocmemSMSBackend.outbox

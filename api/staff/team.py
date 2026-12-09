@@ -16,7 +16,9 @@ from apps.staff import audit
 from apps.staff.models import AuditLog, Role, RoleAssignment
 from apps.staff.permissions import CENTRE_ROLES, Perm
 
-from .base import PageIn, PageOut, paginate, require
+from apps.identity.sessions import end_all_sessions
+
+from .base import PageIn, PageOut, paginate, require, staff_auth_pending_password
 
 router = Router(tags=["staff: team"])
 
@@ -47,11 +49,13 @@ class StaffMeOut(Schema):
     account_id: UUID
     person_id: UUID
     name: str
+    must_change_password: bool
     assignments: list[AssignmentOut]
     permissions: dict[str, list[UUID] | None]
 
 
-@router.get("/me", response=StaffMeOut, summary="The signed-in staff member and what they may do")
+@router.get("/me", response=StaffMeOut, auth=staff_auth_pending_password,
+            summary="The signed-in staff member and what they may do")
 def staff_me(request):
     """`permissions` maps each permission held to null (everywhere) or the
     centres it is limited to. The portal shows only what is allowed here; the
@@ -60,6 +64,7 @@ def staff_me(request):
     person = request.user.person
     return StaffMeOut(
         account_id=request.user.id, person_id=person.id, name=person.name,
+        must_change_password=request.user.must_change_password,
         assignments=[_assignment_out(a) for a in access.assignments],
         permissions={str(p): (sorted(s) if s is not None else None) for p, s in access.scopes.items()},
     )
@@ -91,8 +96,16 @@ class TeamMemberOut(Schema):
     account_id: UUID
     person_id: UUID
     name: str
+    email: str | None
     is_active: bool
+    must_change_password: bool
+    last_login: datetime | None
     assignments: list[AssignmentOut]
+
+
+def _sign_in_email(account: Account) -> str | None:
+    addresses = sorted(account.emailaddress_set.all(), key=lambda e: not e.primary)
+    return addresses[0].email if addresses else None
 
 
 @router.get("/team", response=list[TeamMemberOut], summary="Everyone with a staff role")
@@ -100,10 +113,12 @@ def team(request):
     require(request, Perm.TEAM)
     accounts = (
         Account.objects.filter(role_assignments__isnull=False).distinct()
-        .select_related("person").prefetch_related("role_assignments__role", "role_assignments__centre")
+        .select_related("person")
+        .prefetch_related("role_assignments__role", "role_assignments__centre", "emailaddress_set")
     )
     members = [
-        TeamMemberOut(account_id=a.id, person_id=a.person.id, name=a.person.name, is_active=a.is_active,
+        TeamMemberOut(account_id=a.id, person_id=a.person.id, name=a.person.name, email=_sign_in_email(a),
+                      is_active=a.is_active, must_change_password=a.must_change_password, last_login=a.last_login,
                       assignments=[_assignment_out(r) for r in a.role_assignments.all()])
         for a in accounts
     ]
@@ -134,6 +149,7 @@ def assign_role(request, body: AssignmentIn):
     if not created:
         raise HttpError(409, "They already have this role.")
     audit.record(request, "role_assignment.create", assignment, after=audit.snapshot(assignment))
+    end_all_sessions(account)
     return Status(201, _assignment_out(assignment))
 
 
@@ -149,6 +165,7 @@ def remove_role(request, assignment_id: UUID):
         before = audit.snapshot(assignment)
         audit.record(request, "role_assignment.delete", assignment, before=before)
         assignment.delete()
+        end_all_sessions(assignment.account)
     return Status(204, None)
 
 

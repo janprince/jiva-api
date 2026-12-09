@@ -274,10 +274,8 @@ class PeopleFilters(Schema):
     has_account: bool | None = None
 
 
-@router.get("/people", response=PageOut[PersonRowOut], summary="Find people")
-def list_people(request, filters: Query[PeopleFilters], page: Query[PageIn]):
-    require(request, Perm.PEOPLE_VIEW)
-    qs = _visible(request)
+def filter_people(qs, filters: PeopleFilters):
+    """The people list's filters, shared with bulk SMS audiences."""
     if filters.q:
         q = filters.q.strip()
         match = (Q(given_name__icontains=q) | Q(family_name__icontains=q) | Q(display_name__icontains=q)
@@ -298,6 +296,13 @@ def list_people(request, filters: Query[PeopleFilters], page: Query[PageIn]):
                        memberships__program__code=filters.program, memberships__status=Membership.Status.ACTIVE)
     if filters.has_account is not None:
         qs = qs.filter(account__isnull=not filters.has_account)
+    return qs.distinct()
+
+
+@router.get("/people", response=PageOut[PersonRowOut], summary="Find people")
+def list_people(request, filters: Query[PeopleFilters], page: Query[PageIn]):
+    require(request, Perm.PEOPLE_VIEW)
+    qs = filter_people(_visible(request), filters)
     qs = qs.distinct().order_by("given_name", "family_name", "id").prefetch_related(
         "contact_points",
         Prefetch("memberships", queryset=Membership.objects.select_related("program")),

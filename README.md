@@ -18,6 +18,8 @@ uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
+- Emails and texts are printed to the console unless `EMAIL_BACKEND` and
+  `SMS_BACKEND` say otherwise (see `.env.example`: SMTP, Arkesel, Google client ids).
 - API docs: http://localhost:8000/v1/docs
 - Sign-in API spec (allauth): http://localhost:8000/_allauth/openapi.html (development only)
 
@@ -29,18 +31,40 @@ uv run python manage.py runserver
 | New migrations | `uv run python manage.py makemigrations` |
 | Export the OpenAPI spec (for client generation) | `uv run python manage.py export_openapi_schema --api api.v1.api --output openapi.json` |
 | Production checks | `DJANGO_DEBUG=false uv run python manage.py check --deploy` |
+| Send queued bulk SMS (run beside the web process in production) | `uv run python manage.py sms_worker --loop` |
 
-## Signing in (mobile app)
+## Signing in
 
-Sign-in is handled by allauth under `/_allauth/app/v1/`. Phone numbers are sent
-in international form (`+233…`).
+Sign-in is handled by allauth under `/_allauth/app/v1/` (apps; tokens) and
+`/_allauth/browser/v1/` (websites; cookies). Email is the identity; codes are 6
+digits and last 10 minutes. Full walk-through with responses:
+[`docs/mobile-api.md`](docs/mobile-api.md).
 
-1. `POST /_allauth/app/v1/auth/signup` with `phone`, `password`, optional `email`, `given_name`, `family_name`.
-   The response is `401` with a pending `verify_phone` step and a `meta.session_token`.
-2. `POST /_allauth/app/v1/auth/phone/verify` with the 6-digit SMS `code`, sending the
-   session token as `X-Session-Token`. The response carries `meta.access_token` and `meta.refresh_token`.
-3. Call this API with `Authorization: Bearer <access_token>`. Access tokens last 15 minutes;
-   refresh with `POST /_allauth/app/v1/tokens/refresh`.
+1. Sign up: `POST /_allauth/app/v1/auth/signup` with `email`, `given_name`,
+   `family_name` and optionally `password`. The answer is `401` with a pending
+   `verify_email` step and a `meta.session_token`.
+2. `POST /_allauth/app/v1/auth/email/verify` with `{"key": "<code from the email>"}`
+   and the session token as `X-Session-Token`. The answer carries
+   `meta.access_token` and `meta.refresh_token`.
+3. Later sign-ins: `POST /auth/code/request` with `email`, then
+   `POST /auth/code/confirm` with the `code`; or `POST /auth/login` with `email`
+   and `password`.
+4. Call this API with `Authorization: Bearer <access_token>`. Access tokens last
+   15 minutes; refresh with `POST /_allauth/app/v1/tokens/refresh`. Tokens are
+   checked against their session, so signing out (or being signed out by staff)
+   stops them at once.
+
+- **Google:** get an ID token from Google's own sign-in, then
+  `POST /_allauth/app/v1/auth/provider/token` with
+  `{"provider": "google", "process": "login", "token": {"client_id": "…", "id_token": "…"}}`.
+  An account with the same email is linked, as on drbaffourjan.com.
+- **Phone (optional, Ghana only):** `POST /_allauth/app/v1/account/phone` with
+  `phone` while signed in, then `POST /auth/phone/verify` with the SMS `code`.
+  Nothing is stored until the code is entered.
+- **One-time links:** after a guest checkout the buyer is emailed a link to
+  `SIGN_IN_LINK_URL<token>`; that page sends `POST /v1/auth/sign-in-link`
+  `{"token": "…"}` and gets tokens (`410` when used or expired).
+- `GET /v1/me` has `has_password` and `must_change_password`.
 
 ## Courses and lessons (`/v1/learning`)
 
@@ -93,12 +117,19 @@ whole pesewas or cents (`amount_minor`). To take a payment:
    (`PENDING`: check again shortly; `PAID`: done). The provider's webhook
    confirms it too, so an early-closed page loses nothing.
 
+**Guests buying Inner Space** (drbaffourjan.com pays first): send
+`buyer: {email, given_name, family_name, phone}` instead of signing in. The
+checkout answer has a one-time `checkout_key`: keep it in an httpOnly cookie
+and send `{"checkout_key": "…"}` to `verify`. When the payment made a new
+account, `verify` answers with `sign_in` tokens for it, once. If the email
+already belonged to someone, only the emailed sign-in link gets them in.
+
 | Endpoint | Sign-in | Notes |
 |---|---|---|
 | `GET /v1/payments/prices?program=INNER_SPACE` | none | Membership prices per currency |
-| `POST /v1/payments/checkout` | optional | Guests may give; memberships need sign-in. `422` refused, `503` provider not set up or down |
+| `POST /v1/payments/checkout` | optional | Guests may give, or buy a membership with `buyer`. `422` refused, `503` provider not set up or down |
 | `GET /v1/payments/orders/{reference}` | none | Status only, nothing personal |
-| `POST /v1/payments/orders/{reference}/verify` | none | Asks the provider; confirms and gives the membership when paid |
+| `POST /v1/payments/orders/{reference}/verify` | none | Asks the provider; confirms and gives the membership when paid; `sign_in` for a guest's `checkout_key` |
 | `GET /v1/payments/me/orders` | required | The caller's payments |
 | `POST /v1/payments/webhooks/paystack`, `…/stripe` | signature | For the providers only; not in the OpenAPI spec |
 
@@ -117,7 +148,9 @@ it is limited to. Roles and their permissions: design doc, section 5.3.
 | Care record | `PUT /people/{id}/care-record` |
 | Centres | `PUT/DELETE /people/{id}/centres/{centre_id}` (leaving keeps the row, with a date) |
 | Memberships | `POST /people/{id}/memberships/{program}/grant`, `/revoke`, `/level`; `GET …/history` |
-| Team, audit | `GET /team`, `POST /role-assignments`, `DELETE /role-assignments/{id}`, `GET /audit` |
+| Team, audit | `GET /team`, `POST /role-assignments`, `DELETE /role-assignments/{id}`, `GET /audit` (giving or taking a role signs the person out everywhere) |
+| Staff accounts | `POST /accounts` (starting password; they must choose their own first), `POST /accounts/{id}/password`, `/deactivate`, `/activate`, `/sign-out`, `PUT /accounts/{id}/email`. Not for your own account or an Admin's. Until the password is changed, everything but `GET /me` answers `403` with `code: password_change_required` |
+| Bulk SMS | `POST /sms/preview`, `POST /sms/broadcasts` (with a fresh `client_token`), `GET /sms/broadcasts`, `GET /sms/broadcasts/{id}`, `GET …/recipients?status=`, `POST …/cancel`, `POST …/retry`. Admin and Administrator only. Sent by `manage.py sms_worker` |
 | Payments | `GET /orders` (`status`, `purpose`, `provider`, `recipient`, `currency`, `campaign_id`, `person_id`, `paid_from`, `paid_to`, `q`), `GET /orders/{id}` (transactions, refunds, donor), `POST /orders/{id}/check`, `POST /payments` (cash, MoMo, bank), `POST /transactions/{id}/refunds`, `GET /webhook-events?failed=true`; prices at `/prices` |
 | Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`; `GET /events/{id}/rsvps` |
 
@@ -133,7 +166,9 @@ config/            settings, URLs
 api/               the /v1 API (Django Ninja): one module per area
 apps/core          base model (UUIDv7 id, timestamps), naming-rule tests
 apps/people        person, contact_point, care_record
-apps/identity      account (the Django user), allauth adapter, SMS sending
+apps/identity      account (the Django user), sign_in_link, allauth adapters (email, phone, Google),
+                   tokens from our own endpoints (tokens.py), sign out everywhere (sessions.py)
+apps/messaging     Arkesel SMS (sms.py), sms_broadcast, sms_recipient, bulk sending (services.py), sms_worker
 apps/community     centre, centre_affiliation
 apps/memberships   program, membership, membership_event, and the membership rules (services.py)
 apps/media         media_asset (videos, audio, images, documents, wherever hosted)

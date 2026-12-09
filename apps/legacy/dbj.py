@@ -6,16 +6,20 @@ payments, Inner Space memberships, courses, lessons, practices and progress.
   had one (Django PBKDF2 hashes from the earlier Django system, and bcrypt).
   Google-only students sign in with an email code until Google sign-in is
   built; it will find them by their verified email.
+- Students who signed in with Google keep their link (allauth's
+  socialaccount, by Google's account id), so Google finds them directly.
 - Phones were never verified there, so they are kept as contact details,
   not for signing in.
 - Each module's title becomes its course's subtitle (design section 6).
 
 Not imported: lead subscribers (with the office features), sessions, OTPs,
-magic links and Auth.js tables (replaced by the new sign-in).
+magic links and the rest of Auth.js's tables (replaced by the new sign-in);
+OAuth tokens are never copied.
 """
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth.hashers import identify_hasher
+from django.utils import timezone
 
 from apps.identity import contacts
 from apps.identity.models import Account
@@ -41,6 +45,7 @@ COURSE_TYPES = {"MAIN_COURSE": "MAIN", "MINI_COURSE": "MINI", "SERIES": "SERIES"
 
 def run(src, ctx: Run, *, media_url: str) -> None:
     students(src, ctx)
+    google_links(src, ctx)
     payments_(src, ctx)
     inner_space(src, ctx)
     courses(src, ctx, media_url)
@@ -93,7 +98,7 @@ def students(src, ctx: Run) -> None:
                 display_name="" if (given or family) else clean.text(u.get("name"))[:255],
                 legacy_id=f"dbj:{u['id']}",
             )
-            account = Account(person=person)
+            account = Account(person=person, welcomed_at=timezone.now())
             password = _password(u.get("password"))
             if password:
                 account.password = password
@@ -127,6 +132,34 @@ def students(src, ctx: Run) -> None:
             ctx.issue("staff role", "A Sanctum admin on drbaffourjan.com: give them a staff role in the portal "
                       "if they still need one (none is given automatically).", record=record, person=account.person)
         ctx.remember("users", u["id"], account)
+
+
+def google_links(src, ctx: Run) -> None:
+    """Auth.js `accounts` rows for Google become allauth social accounts. The
+    email Google proved is marked verified, as Auth.js did at sign-in."""
+    from allauth.socialaccount.models import SocialAccount
+
+    for row in src.table("accounts"):
+        if row["provider"] != "google":
+            ctx.count(f"skipped: {row['provider']} sign-in links")
+            continue
+        if ctx.target_id("accounts", row["id"]):
+            continue
+        record = f"accounts:{row['id']}"
+        account = _account(ctx, row["user_id"])
+        if account is None:
+            ctx.issue("google link", "A Google link for a student who was not imported.", record=record)
+            continue
+        link, _ = SocialAccount.objects.get_or_create(provider="google", uid=str(row["provider_account_id"]),
+                                                      defaults={"user": account})
+        if link.user_id != account.pk:
+            ctx.issue("google link", "This Google account is already linked to another person.", record=record,
+                      person=account.person)
+            continue
+        EmailAddress.objects.filter(user=account, verified=False).update(verified=True)
+        contacts.sync_emails(account)
+        ctx.remember("accounts", row["id"], account)
+        ctx.count("social_account (Google)")
 
 
 def payments_(src, ctx: Run) -> None:

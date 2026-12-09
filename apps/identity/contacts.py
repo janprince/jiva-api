@@ -48,7 +48,8 @@ def account_by_phone(phone: str) -> Account | None:
     except Exception:
         return None
     point = (
-        ContactPoint.objects.filter(kind=PHONE, value=value, can_sign_in=True)
+        # Only a verified phone signs in.
+        ContactPoint.objects.filter(kind=PHONE, value=value, can_sign_in=True, verified_at__isnull=False)
         .select_related("person__account")
         .first()
     )

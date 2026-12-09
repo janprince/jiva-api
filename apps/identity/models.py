@@ -7,7 +7,7 @@ phone numbers on `contact_point`.
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.db import models
 
-from apps.core.models import Model
+from apps.core.models import Model, one_of
 from apps.people.models import Person
 
 
@@ -27,6 +27,12 @@ class Account(Model, AbstractBaseUser):
     is_active = models.BooleanField(default=True)
     language = models.CharField(max_length=10, default="en")
     timezone = models.CharField(max_length=64, default="Africa/Accra")
+    # Staff accounts created with an initial password must choose their own
+    # before anything else (as in the JCF portal).
+    must_change_password = models.BooleanField(default=False)
+    # When the welcome email went out. Set for imported, staff-made and
+    # checkout-made accounts too, so they never get one.
+    welcomed_at = models.DateTimeField(null=True, blank=True)
 
     # Accounts have no username or email column; sign-in identifiers are contact
     # points. Django still needs a unique field here.
@@ -40,3 +46,24 @@ class Account(Model, AbstractBaseUser):
 
     def __str__(self) -> str:
         return f"Account of {self.person}"
+
+
+class SignInLinkPurpose(models.TextChoices):
+    CHECKOUT = "CHECKOUT", "After paying as a guest"
+
+
+class SignInLink(Model):
+    """A one-time link that signs its holder in (emailed after a guest pays).
+    Only the token's SHA-256 is kept. Spent by POST /v1/auth/sign-in-link, once,
+    within 30 minutes; using it proves the email it was sent to."""
+
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="sign_in_links")
+    token_hash = models.CharField(max_length=64, unique=True)
+    email = models.CharField(max_length=254)
+    purpose = models.CharField(max_length=10, choices=SignInLinkPurpose.choices)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "sign_in_link"
+        constraints = [one_of("purpose", SignInLinkPurpose, table="sign_in_link")]

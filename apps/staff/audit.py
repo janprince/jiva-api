@@ -7,7 +7,8 @@ from django.db import models
 
 from .models import AuditLog
 
-SKIP = {"created_at", "updated_at"}
+# Never copied into the audit log: timestamps (noise) and secrets.
+SKIP = {"created_at", "updated_at", "password"}
 
 
 def snapshot(obj: models.Model | None) -> dict | None:

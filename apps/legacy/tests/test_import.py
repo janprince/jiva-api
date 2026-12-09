@@ -92,6 +92,8 @@ def dbj_tables():
             user | dict(id="u3", email="google@example.com", name="Google Only", email_verified=None),
             user | dict(id="u4", email="office@jcf.example", first_name="Efua", role="ADMIN"),
         ],
+        "accounts": [dict(id="a1", user_id="u3", provider="google", provider_account_id="g-333"),
+                     dict(id="a2", user_id="u1", provider="credentials", provider_account_id="u1")],
         "Payment": [dict(id="p1", userId="u1", provider="PAYSTACK", providerRef="IS-ABC", amount=Decimal("3000"),
                          currency="GHS", status="SUCCESS", createdAt=T0)],
         "Membership": [
@@ -207,9 +209,18 @@ def test_students_sign_in_with_the_same_email_and_password():
     assert not google.account.has_usable_password() and google.name == "Google Only"
     sign_in = ContactPoint.objects.get(person=person("dbj:u1"), kind="EMAIL")
     assert (sign_in.value, sign_in.can_sign_in, sign_in.is_verified) == ("kwame@example.com", True, True)
-    assert not ContactPoint.objects.get(person=google, kind="EMAIL").is_verified
     phone = ContactPoint.objects.get(person=person("dbj:u1"), kind="PHONE")
     assert (phone.value, phone.can_sign_in) == ("+233244000001", False)  # never verified there
+
+
+def test_google_links_carry_over_and_prove_the_email():
+    from allauth.socialaccount.models import SocialAccount
+
+    _, dbj_run = import_both()
+    google = person("dbj:u3")
+    assert SocialAccount.objects.get().user == google.account and SocialAccount.objects.get().uid == "g-333"
+    assert ContactPoint.objects.get(person=google, kind="EMAIL").is_verified
+    assert dbj_run.counts["skipped: credentials sign-in links"] == 1
 
 
 def test_a_student_with_the_portal_staff_email_is_the_same_person():

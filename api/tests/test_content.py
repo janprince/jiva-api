@@ -143,7 +143,7 @@ def test_events_and_rsvp(client, sms_outbox, auth):
     event = client.get("/v1/events/retreat", **auth).json()
     assert (event["my_rsvp"], event["spots_left"], event["going_count"]) == ("GOING", 0, 1)
 
-    other = {"HTTP_AUTHORIZATION": f"Bearer {sign_up(client, sms_outbox, phone='+233201112222')}"}
+    other = {"HTTP_AUTHORIZATION": f"Bearer {sign_up(client, sms_outbox, email='kofi@example.com')}"}
     full = client.put("/v1/events/retreat/rsvp", {"status": "GOING"}, content_type="application/json", **other)
     assert full.status_code == 409
     assert client.put("/v1/events/retreat/rsvp", {"status": "MAYBE"}, content_type="application/json", **other).status_code == 422

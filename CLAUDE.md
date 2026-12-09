@@ -62,6 +62,22 @@ decision changes.
   and record each row in `legacy_record`, so a second run imports nothing.
   Never print people's details from the old data: counts to the console,
   issues to the `--report` file. Tests use `FakeSource`.
+- **Email is the identity.** Sign-up and sign-in are by email (code or
+  password) or Google; a phone is optional and Ghana-only. Don't build flows
+  that need a phone.
+- **Account changes end sessions:** anything that changes who someone is or
+  what they may do (role, password reset, switching off, staff email) calls
+  `identity.sessions.end_all_sessions` and is audited. Audit snapshots skip
+  `password`.
+- **Tokens from our own endpoints come only from `identity.tokens.issue_tokens`**
+  (it mirrors allauth internals; allauth is pinned for that reason).
+- **Every SMS goes through `apps/messaging`** (`sms.send_sms` or a backend's
+  `send_many`). Tests replace `messaging.arkesel.request` with the `arkesel`
+  fixture; an autouse fixture fails any test that would reach Arkesel.
+- **Bulk sends claim only PENDING rows** (`messaging.services`). Never resend
+  SENDING or FAILED rows automatically: they may have been delivered.
+- Our own emails use `apps.core.mail.send_templated` with templates in
+  `templates/`; send them with `transaction.on_commit`.
 - No app may use the label `account` (allauth owns it).
 
 ## Commands

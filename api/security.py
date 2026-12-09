@@ -13,11 +13,17 @@ from apps.identity.models import Account
 
 
 class BearerAuth(JWTTokenAuth):
-    """A valid access token is required."""
+    """A valid access token is required, from an account that is switched on."""
 
     openapi_type = "http"
     openapi_scheme = "bearer"
     openapi_bearerFormat = "JWT"
+
+    def __call__(self, request):
+        result = super().__call__(request)
+        if result and request.user.is_authenticated and not request.user.is_active:
+            return None
+        return result
 
 
 class OptionalBearerAuth(BearerAuth):

@@ -27,6 +27,8 @@ INSTALLED_APPS = [
     "ninja",
     "allauth",
     "allauth.account",
+    "allauth.socialaccount",
+    "allauth.socialaccount.providers.google",
     "allauth.headless",
     "allauth.usersessions",
     # Ours. Every model sets an explicit, plain db_table (see apps/core/tests).
@@ -41,6 +43,7 @@ INSTALLED_APPS = [
     "apps.content",
     "apps.payments",
     "apps.legacy",
+    "apps.messaging",
 ]
 
 MIDDLEWARE = [
@@ -113,32 +116,90 @@ ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_USER_MODEL_EMAIL_FIELD = None
 ACCOUNT_ADAPTER = "apps.identity.adapter.AccountAdapter"
 ACCOUNT_SIGNUP_FORM_CLASS = "apps.identity.forms.SignupNamesForm"
-ACCOUNT_LOGIN_METHODS = {"phone", "email"}
-ACCOUNT_SIGNUP_FIELDS = ["phone*", "email", "password1*"]
-# Email is optional at sign-up, so verifying it is optional too. allauth only
-# allows codes for mandatory verification, so emails get a link instead.
-ACCOUNT_EMAIL_VERIFICATION = "optional"
+# Email is the primary identity (as on drbaffourjan.com): sign up with an
+# email and a 6-digit emailed code, names required, password optional. A phone
+# is opt-in: added and verified later, then usable to sign in.
+ACCOUNT_LOGIN_METHODS = {"email", "phone"}
+ACCOUNT_SIGNUP_FIELDS = ["email*", "password1"]
+ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED = True
+ACCOUNT_EMAIL_VERIFICATION_BY_CODE_TIMEOUT = 10 * 60
+ACCOUNT_EMAIL_VERIFICATION_BY_CODE_MAX_ATTEMPTS = 5
+ACCOUNT_EMAIL_VERIFICATION_SUPPORTS_RESEND = True
+ACCOUNT_EMAIL_VERIFICATION_SUPPORTS_CHANGE = True
 ACCOUNT_LOGIN_BY_CODE_ENABLED = True
-# Codes sent by SMS are 6 digits: easy to type, and phones can auto-fill them.
-# allauth limits wrong attempts per code.
-_SMS_CODE = {"numeric": True, "length": 6, "dashed": False}
-ACCOUNT_PHONE_VERIFICATION_CODE_FORMAT = _SMS_CODE
-ACCOUNT_LOGIN_BY_CODE_FORMAT = _SMS_CODE
+ACCOUNT_LOGIN_BY_CODE_TIMEOUT = 10 * 60
+ACCOUNT_LOGIN_BY_CODE_MAX_ATTEMPTS = 5
+ACCOUNT_LOGIN_BY_CODE_SUPPORTS_RESEND = True
 ACCOUNT_PASSWORD_RESET_BY_CODE_ENABLED = True
+ACCOUNT_PASSWORD_RESET_BY_CODE_TIMEOUT = 10 * 60
+ACCOUNT_PASSWORD_RESET_BY_CODE_MAX_ATTEMPTS = 5
+ACCOUNT_PHONE_VERIFICATION_TIMEOUT = 10 * 60
+ACCOUNT_PHONE_VERIFICATION_MAX_ATTEMPTS = 5
+ACCOUNT_PHONE_VERIFICATION_SUPPORTS_RESEND = True
+# Every code (email, SMS, password reset) is 6 digits: easy to type, and
+# phones can auto-fill them.
+ALLAUTH_USER_CODE_FORMAT = {"numeric": True, "length": 6, "dashed": False}
+# Never tell a caller whether an email has an account: the wrong request sends
+# an explanatory email instead.
+ACCOUNT_PREVENT_ENUMERATION = True
+ACCOUNT_EMAIL_SUBJECT_PREFIX = ""
+# One code per minute per address, as in production.
+ACCOUNT_RATE_LIMITS = {"request_login_code": "20/m/ip,1/m/key", "confirm_email": "1/m/key"}
 ACCOUNT_UNIQUE_EMAIL = True
+
+# --- Sign in with Google (and other providers later) ---------------------------
+# Apps and websites get a Google ID token themselves and send it to
+# /_allauth/{app,browser}/v1/auth/provider/token. A Google sign-in finds the
+# account by Google id, or else by verified email (production links the same
+# way). A provider is offered only when its client id is set; add Apple as
+# another block.
+SOCIALACCOUNT_ADAPTER = "apps.identity.adapter.SocialAccountAdapter"
+SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
+SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
+SOCIALACCOUNT_EMAIL_REQUIRED = True
+SOCIALACCOUNT_QUERY_EMAIL = True
+SOCIALACCOUNT_STORE_TOKENS = False
+
+
+def _google_apps() -> list[dict]:
+    apps = []
+    if web := env("GOOGLE_WEB_CLIENT_ID", default=""):
+        apps.append({"client_id": web, "secret": env("GOOGLE_WEB_CLIENT_SECRET", default="")})
+    # Native apps' client ids: accepted for ID tokens, hidden from the redirect flow.
+    for name in ("GOOGLE_IOS_CLIENT_ID", "GOOGLE_ANDROID_CLIENT_ID"):
+        if client_id := env(name, default=""):
+            apps.append({"client_id": client_id, "secret": "", "settings": {"hidden": True}})
+    return apps
+
+
+SOCIALACCOUNT_PROVIDERS = {
+    "google": {
+        "SCOPE": ["openid", "email", "profile"],
+        "AUTH_PARAMS": {"prompt": "select_account"},
+        "OAUTH_PKCE_ENABLED": True,
+        "APPS": _google_apps(),
+    },
+}
 
 HEADLESS_ONLY = True
 HEADLESS_CLIENTS = ("app", "browser")
 HEADLESS_SERVE_SPECIFICATION = DEBUG
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3000").rstrip("/")
 HEADLESS_FRONTEND_URLS = {
-    "account_confirm_email": f"{FRONTEND_URL}/account/verify-email/{{key}}",
+    # Linked from the "no account uses this email" message.
     "account_signup": f"{FRONTEND_URL}/account/signup",
+    # Where the (secondary) browser redirect flow lands after a provider error.
+    "socialaccount_login_error": f"{FRONTEND_URL}/account/provider/callback",
 }
 HEADLESS_TOKEN_STRATEGY = "allauth.headless.tokens.strategies.jwt.JWTTokenStrategy"
 HEADLESS_JWT_ACCESS_TOKEN_EXPIRES_IN = 15 * 60
 HEADLESS_JWT_REFRESH_TOKEN_EXPIRES_IN = 30 * 24 * 60 * 60
 HEADLESS_JWT_ROTATE_REFRESH_TOKEN = True
+# Check the session behind every access token, so signing someone out
+# everywhere, deactivating them or changing their password takes effect at once
+# instead of when the 15-minute token expires.
+HEADLESS_JWT_STATEFUL_VALIDATION_ENABLED = True
 HEADLESS_JWT_PRIVATE_KEY = env("JWT_PRIVATE_KEY", default="").replace("\\n", "\n")
 if not HEADLESS_JWT_PRIVATE_KEY:
     if not env.bool("JWT_EPHEMERAL_KEY", default=DEBUG):
@@ -158,8 +219,13 @@ if not HEADLESS_JWT_PRIVATE_KEY:
         .decode()
     )
 
-# SMS for sign-in codes. The console backend only logs; production needs a real one.
-SMS_BACKEND = env("SMS_BACKEND", default="apps.identity.sms.ConsoleSMSBackend")
+# Text messages (codes, staff texts, bulk SMS) go through Arkesel, which delivers
+# only in Ghana. The console backend only logs; production sets
+# SMS_BACKEND=apps.messaging.sms.ArkeselBackend.
+SMS_BACKEND = env("SMS_BACKEND", default="apps.messaging.sms.ConsoleSMSBackend")
+ARKESEL_API_KEY = env("ARKESEL_API_KEY", default="")
+ARKESEL_SENDER_ID = env("ARKESEL_SENDER_ID", default="JCF")  # at most 11 characters
+ARKESEL_URL = env("ARKESEL_URL", default="https://sms.arkesel.com")
 PHONE_DEFAULT_REGION = "GH"
 
 # --- Payments (apps/payments) ------------------------------------------------------
@@ -181,8 +247,20 @@ GIFT_LIMITS_MINOR = {"GHS": (10_00, 100_000_00), "USD": (1_00, 10_000_00)}
 # address at this domain, which must be one of ours that accepts no mail.
 PAYMENT_FALLBACK_EMAIL_DOMAIN = env("PAYMENT_FALLBACK_EMAIL_DOMAIN", default="payments.invalid")
 
+# Email: sign-in and verification codes, welcome and enrolment emails.
+# Production sends through SMTP (EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend).
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="JIVA <no-reply@localhost>")
+EMAIL_HOST = env("EMAIL_HOST", default="localhost")
+EMAIL_PORT = env.int("EMAIL_PORT", default=587)
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
+EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
+EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=10)
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Jan Cosmic Foundation <no-reply@localhost>")
+# Signs every email.
+SITE_NAME = env("SITE_NAME", default="Jan Cosmic Foundation")
+# The website page that spends a one-time sign-in link; the token is appended.
+SIGN_IN_LINK_URL = env("SIGN_IN_LINK_URL", default="http://localhost:3000/auth/link?token=")
 
 # Rate limits for sign-in codes and logins use the cache, so production needs a
 # cache shared by every API instance.

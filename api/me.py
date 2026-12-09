@@ -38,6 +38,8 @@ class PersonOut(Schema):
 
 class MeOut(Schema):
     account_id: UUID
+    has_password: bool
+    must_change_password: bool
     person: PersonOut
     contact_points: list[ContactPointOut]
     memberships: list[MembershipOut]
@@ -61,6 +63,8 @@ def me(request):
     person = account.person
     return MeOut(
         account_id=account.id,
+        has_password=account.has_usable_password(),
+        must_change_password=account.must_change_password,
         person=PersonOut(
             id=person.id, name=person.name, given_name=person.given_name,
             family_name=person.family_name, country=person.country,

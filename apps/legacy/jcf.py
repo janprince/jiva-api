@@ -8,6 +8,8 @@ inquiries, consultations, data files, service units and workers, contact-form
 messages, centre and volunteer requests, newsletter subscribers, resources.
 """
 
+from django.utils import timezone
+
 from apps.community.models import Centre, CentreAffiliation
 from apps.content.models import Campaign, Channel, ContentItem, ContentMedia, ContentTag, Event, SiteBlock, Tag
 from apps.identity import contacts
@@ -195,7 +197,7 @@ def staff(src, ctx: Run) -> None:
             if not person.name:
                 person.display_name = address.split("@")[0]
                 person.save(update_fields=["display_name"])
-            account = Account(person=person, is_active=u.get("is_active", True))
+            account = Account(person=person, is_active=u.get("is_active", True), welcomed_at=timezone.now())
             account.password = u["password"]  # Django's own hash: the same password keeps working
             account.save()
             from allauth.account.models import EmailAddress
