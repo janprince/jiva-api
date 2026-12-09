@@ -75,7 +75,32 @@ locked items (`locked: true`) without their body or video ids.
 | `GET /v1/content/site-blocks?site=FOUNDATION&kind=TESTIMONIAL` | none | Website blocks |
 | `GET /v1/events?when=upcoming` (or `past`), `GET /v1/events/{slug}` | optional | `going_count`, `spots_left`, `my_rsvp` |
 | `PUT /v1/events/{slug}/rsvp` | required | `{"status": "GOING"}`; `409` when full or cancelled |
-| `GET /v1/campaigns`, `GET /v1/campaigns/{slug}` | optional | Active campaigns; closed ones open by link |
+| `GET /v1/campaigns`, `GET /v1/campaigns/{slug}` | optional | Active campaigns; closed ones open by link; `raised_minor`, `gift_count` |
+
+## Payments (`/v1/payments`)
+
+Paystack takes cedis (cards, Mobile Money), Stripe takes dollars. Amounts are
+whole pesewas or cents (`amount_minor`). To take a payment:
+
+1. `POST /v1/payments/checkout` with `purpose` (`MEMBERSHIP` with `program`,
+   `DONATION` with an optional `campaign` slug, or `OFFERING`), `currency`,
+   `amount_minor` (gifts only; membership prices come from the price list) and
+   a `return_url` on one of our sites or the app (`PAYMENT_RETURN_ORIGINS`).
+2. Open `checkout_url` (or, for Paystack, use `paystack.access_code` with its
+   popup or mobile SDK).
+3. The person comes back to `return_url?reference=…`: call
+   `POST /v1/payments/orders/{reference}/verify` and show its `status`
+   (`PENDING`: check again shortly; `PAID`: done). The provider's webhook
+   confirms it too, so an early-closed page loses nothing.
+
+| Endpoint | Sign-in | Notes |
+|---|---|---|
+| `GET /v1/payments/prices?program=INNER_SPACE` | none | Membership prices per currency |
+| `POST /v1/payments/checkout` | optional | Guests may give; memberships need sign-in. `422` refused, `503` provider not set up or down |
+| `GET /v1/payments/orders/{reference}` | none | Status only, nothing personal |
+| `POST /v1/payments/orders/{reference}/verify` | none | Asks the provider; confirms and gives the membership when paid |
+| `GET /v1/payments/me/orders` | required | The caller's payments |
+| `POST /v1/payments/webhooks/paystack`, `…/stripe` | signature | For the providers only; not in the OpenAPI spec |
 
 ## Staff portal (`/v1/staff`)
 
@@ -93,6 +118,7 @@ it is limited to. Roles and their permissions: design doc, section 5.3.
 | Centres | `PUT/DELETE /people/{id}/centres/{centre_id}` (leaving keeps the row, with a date) |
 | Memberships | `POST /people/{id}/memberships/{program}/grant`, `/revoke`, `/level`; `GET …/history` |
 | Team, audit | `GET /team`, `POST /role-assignments`, `DELETE /role-assignments/{id}`, `GET /audit` |
+| Payments | `GET /orders` (`status`, `purpose`, `provider`, `recipient`, `currency`, `campaign_id`, `person_id`, `paid_from`, `paid_to`, `q`), `GET /orders/{id}` (transactions, refunds, donor), `POST /orders/{id}/check`, `POST /payments` (cash, MoMo, bank), `POST /transactions/{id}/refunds`, `GET /webhook-events?failed=true`; prices at `/prices` |
 | Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`; `GET /events/{id}/rsvps` |
 
 Lists take `page` and `size` (max 200) and return `items` and `total`. Foreign
@@ -115,4 +141,6 @@ apps/learning      course, lesson, lesson_media, practice, lesson_practice, less
 apps/staff         role, role_assignment, audit_log, permissions per role (permissions.py), audit writing (audit.py)
 apps/content       channel, content_item, content_media, tag, content_tag, saved_item, content_progress,
                    dismissal, event, event_rsvp, campaign, site_block, and who may open what (services.py)
+apps/payments      price, order, donation_detail, transaction, refund, webhook_event; the payment rules
+                   (services.py) and the Paystack and Stripe clients (providers/)
 ```

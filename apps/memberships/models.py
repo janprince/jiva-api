@@ -115,7 +115,8 @@ class MembershipEvent(Model):
     after = models.JSONField(null=True, blank=True)
     actor = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     note = models.TextField(blank=True)
-    # transaction: added with the payments module.
+    transaction = models.ForeignKey("payments.Transaction", on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="membership_events", help_text="The payment behind this change.")
 
     class Meta:
         db_table = "membership_event"

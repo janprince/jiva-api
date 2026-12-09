@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     "apps.media",
     "apps.learning",
     "apps.content",
+    "apps.payments",
 ]
 
 MIDDLEWARE = [
@@ -150,6 +151,25 @@ if not HEADLESS_JWT_PRIVATE_KEY:
 # SMS for sign-in codes. The console backend only logs; production needs a real one.
 SMS_BACKEND = env("SMS_BACKEND", default="apps.identity.sms.ConsoleSMSBackend")
 PHONE_DEFAULT_REGION = "GH"
+
+# --- Payments (apps/payments) ------------------------------------------------------
+# Paystack takes cedis, Stripe takes dollars. A provider without keys is simply
+# not offered; checkout in that currency answers 503.
+PAYSTACK_SECRET_KEY = env("PAYSTACK_SECRET_KEY", default="")
+PAYSTACK_PUBLIC_KEY = env("PAYSTACK_PUBLIC_KEY", default="")
+# Paystack split codes per recipient, e.g. "DR_JAN=SPL_xxx,FOUNDATION=SPL_yyy".
+PAYSTACK_SPLIT_CODES = env.dict("PAYSTACK_SPLIT_CODES", default={})
+STRIPE_SECRET_KEY = env("STRIPE_SECRET_KEY", default="")
+STRIPE_WEBHOOK_SECRET = env("STRIPE_WEBHOOK_SECRET", default="")
+PAYMENT_PROVIDER_FOR_CURRENCY = {"GHS": "PAYSTACK", "USD": "STRIPE"}
+# Where checkout may send people back to: exact origins (scheme://host[:port]),
+# including the mobile app's link, e.g. "https://drbaffourjan.com,jiva://payments".
+PAYMENT_RETURN_ORIGINS = env.list("PAYMENT_RETURN_ORIGINS", default=["http://localhost:3000"])
+# Donations and offerings: the smallest and largest amount, in minor units.
+GIFT_LIMITS_MINOR = {"GHS": (10_00, 100_000_00), "USD": (1_00, 10_000_00)}
+# Paystack needs an email; people who signed up with only a phone get an
+# address at this domain, which must be one of ours that accepts no mail.
+PAYMENT_FALLBACK_EMAIL_DOMAIN = env("PAYMENT_FALLBACK_EMAIL_DOMAIN", default="payments.invalid")
 
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="JIVA <no-reply@localhost>")

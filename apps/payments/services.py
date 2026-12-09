@@ -1,0 +1,393 @@
+"""
+Payment rules. The checkout API, the return trip, webhooks and the staff
+portal all go through these functions; nothing else creates a transaction.
+
+The flow:
+1. `create_order` decides what is being paid for and how much (prices come
+   from `price`, never from the client).
+2. `start_checkout` asks the provider for a checkout page.
+3. The person pays. Their return trip calls `refresh_order`, and the provider's
+   webhook calls `handle_webhook`; both end in `confirm`, in either order or
+   at the same moment.
+4. `confirm`, in one database transaction: checks the payment against the
+   order, records the transaction, marks the order paid and gives what was
+   bought (a membership), writing its history. The unique (provider,
+   provider_ref) and the lock on the order make a second call harmless.
+"""
+
+import logging
+import secrets
+import urllib.parse
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Count, Q, Sum
+from django.utils import timezone
+
+from apps.content.models import Campaign
+from apps.identity.models import Account
+from apps.memberships import services as memberships
+from apps.memberships.models import Level, Membership, Program
+from apps.people.models import ContactPoint, Person
+
+from . import providers
+from .models import (
+    OFFICE_PROVIDERS, ONLINE_PROVIDERS, DonationDetail, Order, Price, Provider, Purpose, Recipient, Refund,
+    Transaction, WebhookEvent,
+)
+from .providers import ProviderPayment
+
+logger = logging.getLogger(__name__)
+Status = Order.Status
+
+
+class CheckoutRefused(Exception):
+    """The request cannot become an order (wrong amount, no price, already a member…)."""
+
+
+class PaymentUnavailable(Exception):
+    """No provider is set up for this currency, or the provider is down."""
+
+
+class PaymentMismatch(Exception):
+    """A provider reports a payment that does not match its order. Nothing is
+    given; staff must look at it (and probably refund)."""
+
+
+@dataclass
+class Donor:
+    name: str = ""
+    email: str = ""
+    phone: str = ""
+    is_anonymous: bool = False
+    message: str = ""
+
+
+def new_reference() -> str:
+    """Ours, unguessable, and unlike the old websites' references (IS-, DON-,
+    JCF-), whose webhooks ignore anything else."""
+    return f"JIVA-{secrets.token_hex(8).upper()}"
+
+
+def provider_for(currency: str) -> str:
+    provider = settings.PAYMENT_PROVIDER_FOR_CURRENCY.get(currency)
+    if not provider:
+        raise CheckoutRefused(f"Payments in {currency} are not accepted")
+    if not providers.get(provider).is_configured():
+        raise PaymentUnavailable(f"Payments in {currency} are not available right now")
+    return provider
+
+
+def active_prices(program_code: str | None = None):
+    qs = Price.objects.filter(is_active=True, program__is_active=True).select_related("program")
+    return qs.filter(program__code=program_code) if program_code else qs
+
+
+def receipt_email(person: Person | None, given: str = "") -> str:
+    if given:
+        return given.strip()
+    if person:
+        point = (person.contact_points.filter(kind=ContactPoint.Kind.EMAIL)
+                 .order_by("-is_primary", "-verified_at", "created_at").first())
+        if point:
+            return point.value
+    return ""
+
+
+def is_allowed_return_url(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return False
+    return f"{parts.scheme}://{parts.netloc}".lower() in {o.lower().rstrip("/") for o in settings.PAYMENT_RETURN_ORIGINS}
+
+
+# --- Orders ----------------------------------------------------------------------------
+
+
+def _check_gift_amount(amount_minor: int | None, currency: str) -> int:
+    low, high = settings.GIFT_LIMITS_MINOR.get(currency, (None, None))
+    if low is None:
+        raise CheckoutRefused(f"Gifts in {currency} are not accepted")
+    if amount_minor is None or not low <= amount_minor <= high:
+        raise CheckoutRefused(f"Give between {currency} {low / 100:,.2f} and {currency} {high / 100:,.2f}")
+    return amount_minor
+
+
+def _lifetime_member(person: Person, program: Program) -> bool:
+    m = memberships.current_membership(person, program.code)
+    return bool(m and m.expires_at is None)
+
+
+@transaction.atomic
+def create_order(
+    *,
+    purpose: str,
+    currency: str,
+    person: Person | None = None,
+    program_code: str | None = None,
+    campaign_slug: str | None = None,
+    amount_minor: int | None = None,
+    email: str = "",
+    donor: Donor | None = None,
+) -> Order:
+    """An online order, waiting for checkout. Membership prices come from
+    `price`; gift amounts from the giver, within limits."""
+    provider = provider_for(currency)
+    order = Order(reference=new_reference(), person=person, purpose=purpose, currency=currency, provider=provider)
+
+    if purpose == Purpose.MEMBERSHIP:
+        if person is None:
+            raise CheckoutRefused("Sign in to buy a membership")
+        price = active_prices(program_code).filter(currency=currency).first()
+        if price is None:
+            raise CheckoutRefused(f"No {program_code} price in {currency}")
+        if _lifetime_member(person, price.program):
+            raise CheckoutRefused("You already have lifetime access")
+        order.program, order.price = price.program, price
+        order.amount_minor, order.recipient = price.amount_minor, price.recipient
+    elif purpose == Purpose.DONATION:
+        if campaign_slug:
+            order.campaign = Campaign.objects.filter(slug=campaign_slug, status=Campaign.Status.ACTIVE).first()
+            if order.campaign is None:
+                raise CheckoutRefused("This campaign is not taking donations")
+        order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.FOUNDATION
+    elif purpose == Purpose.OFFERING:
+        order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.DR_JAN
+    else:
+        raise CheckoutRefused(f"{purpose} payments are not offered online")
+
+    order.email = receipt_email(person, email or (donor.email if donor else ""))
+    order.full_clean()
+    order.save()
+    if purpose in (Purpose.DONATION, Purpose.OFFERING) and donor:
+        DonationDetail.objects.create(
+            order=order, donor_name=donor.name[:150], donor_email=donor.email[:254], donor_phone=donor.phone[:40],
+            is_anonymous=donor.is_anonymous, message=donor.message,
+        )
+    return order
+
+
+def start_checkout(order: Order, return_url: str) -> providers.Checkout:
+    """Open the provider's checkout page for a waiting order."""
+    if order.status != Status.PENDING:
+        raise CheckoutRefused("This order is not waiting for payment")
+    if not is_allowed_return_url(return_url):
+        raise CheckoutRefused("return_url is not one of our sites or apps")
+    email = order.email or f"{order.reference.lower()}@{settings.PAYMENT_FALLBACK_EMAIL_DOMAIN}"
+    try:
+        checkout = providers.get(order.provider).start_checkout(order, email, return_url)
+    except providers.ProviderError as e:
+        logger.warning("Checkout failed for %s: %s", order.reference, e)
+        raise PaymentUnavailable("The payment page could not be opened. No money was taken.") from None
+    order.provider_checkout_id, order.checkout_url = checkout.checkout_id, checkout.url
+    order.save(update_fields=["provider_checkout_id", "checkout_url", "updated_at"])
+    return checkout
+
+
+# --- Confirming ------------------------------------------------------------------------
+
+
+def confirm(payment: ProviderPayment, *, recorded_by: Account | None = None) -> Order:
+    """Record a payment the provider (or the office) confirmed and give what
+    was bought. Safe to call any number of times for the same payment."""
+    with transaction.atomic():
+        order = Order.objects.select_for_update().get(reference=payment.reference)
+        if Transaction.objects.filter(provider=payment.provider, provider_ref=payment.provider_ref).exists():
+            return order  # already done
+        if payment.provider != order.provider:
+            raise PaymentMismatch(f"{order.reference}: paid through {payment.provider}, expected {order.provider}")
+        if (payment.amount_minor, payment.currency) != (order.amount_minor, order.currency):
+            raise PaymentMismatch(
+                f"{order.reference}: paid {payment.currency} {payment.amount_minor}, "
+                f"expected {order.currency} {order.amount_minor}"
+            )
+        if order.status in (Status.PAID, Status.REFUNDED):
+            raise PaymentMismatch(f"{order.reference} was already paid; this second payment needs a refund")
+
+        txn = Transaction.objects.create(
+            order=order, provider=payment.provider, provider_ref=payment.provider_ref,
+            amount_minor=payment.amount_minor, currency=payment.currency, fee_minor=payment.fee_minor,
+            channel=payment.channel[:40], verified_at=timezone.now(), recorded_by=recorded_by, raw=payment.raw,
+        )
+        order.status, order.paid_at = Status.PAID, payment.paid_at or timezone.now()
+        order.save(update_fields=["status", "paid_at", "updated_at"])
+        _fulfil(order, txn, recorded_by)
+        return order
+
+
+def _fulfil(order: Order, txn: Transaction, actor: Account | None) -> None:
+    if order.purpose != Purpose.MEMBERSHIP or order.person is None:
+        return  # gifts give nothing but thanks
+    current = memberships.current_membership(order.person, order.program.code)
+    if current and current.expires_at is None:
+        return  # lifetime already; the payment is still recorded
+    price = order.price
+    expires_at = None
+    if price and price.duration_days:
+        start = current.expires_at if current and current.expires_at else timezone.now()
+        expires_at = max(start, timezone.now()) + timedelta(days=price.duration_days)
+    level = None
+    if order.program.has_levels:
+        levels = [lv for lv in ((current.level if current else ""), (price.level if price else "")) if lv]
+        level = max(levels, key=Level.rank) if levels else None
+    source = {Provider.PAYSTACK: Membership.Source.PAYSTACK, Provider.STRIPE: Membership.Source.STRIPE}.get(
+        order.provider, Membership.Source.OFFICE
+    )
+    memberships.grant(
+        order.person, order.program.code, source=source, level=level, expires_at=expires_at,
+        actor=actor, note=f"Paid: order {order.reference}", payment=txn,
+    )
+
+
+def _settle(order: Order, payment: ProviderPayment) -> Order:
+    """Act on what the provider says about an order's payment."""
+    if payment.status == "succeeded":
+        return confirm(payment)
+    if payment.status in ("failed", "cancelled"):
+        Order.objects.filter(pk=order.pk, status=Status.PENDING).update(
+            status=Status.FAILED if payment.status == "failed" else Status.CANCELLED, updated_at=timezone.now()
+        )
+        order.refresh_from_db()
+    return order
+
+
+def refresh_order(order: Order) -> Order:
+    """Ask the provider how a waiting order's payment went (the return trip,
+    or staff checking). A provider that cannot be reached leaves it waiting."""
+    if order.status != Status.PENDING or order.provider not in ONLINE_PROVIDERS:
+        return order
+    try:
+        payment = providers.get(order.provider).fetch(order)
+    except providers.ProviderError as e:
+        logger.warning("Could not check %s with %s: %s", order.reference, order.provider, e)
+        return order
+    if payment.status == "succeeded" and payment.reference != order.reference:
+        logger.error("%s answered for %s about %s", order.provider, payment.reference, order.reference)
+        return order
+    payment.reference = order.reference
+    return _settle(order, payment)
+
+
+def handle_webhook(provider: str, body: bytes, headers) -> WebhookEvent:
+    """Store a provider notification once and act on it. Raises BadSignature
+    for anything not signed by the provider."""
+    notice = providers.get(provider).parse_webhook(body, headers)
+    event, _ = WebhookEvent.objects.get_or_create(
+        provider=provider, event_id=notice.event_id[:255],
+        defaults={"type": notice.type[:100], "payload": notice.payload},
+    )
+    if event.processed_at:
+        return event  # a repeated delivery
+    payment = notice.payment
+    order = Order.objects.filter(reference=payment.reference).first() if payment and payment.reference else None
+    try:
+        if payment is None:
+            event.outcome = "Ignored: not a payment event"
+        elif order is None:
+            event.outcome = "Ignored: not one of our orders"  # e.g. the old websites' payments
+        else:
+            order = _settle(order, payment)
+            event.outcome = f"Order {order.reference} is {order.status}"
+    except PaymentMismatch as e:
+        logger.error("Webhook %s: %s", event.event_id, e)
+        event.error = str(e)
+    event.processed_at = timezone.now()
+    event.save(update_fields=["outcome", "error", "processed_at", "updated_at"])
+    return event
+
+
+# --- Office ----------------------------------------------------------------------------
+
+
+@transaction.atomic
+def record_office_payment(
+    *,
+    staff: Account,
+    purpose: str,
+    provider: str,
+    amount_minor: int,
+    currency: str,
+    person: Person | None = None,
+    price: Price | None = None,
+    campaign: Campaign | None = None,
+    receipt_number: str = "",
+    paid_at: datetime | None = None,
+    note: str = "",
+    donor: Donor | None = None,
+) -> Order:
+    """Money taken by the office (cash, Mobile Money to the office line, bank
+    transfer): an order and its transaction at once, then the same fulfilment."""
+    if provider not in OFFICE_PROVIDERS:
+        raise CheckoutRefused(f"The office records {', '.join(sorted(OFFICE_PROVIDERS))} payments only")
+    if purpose == Purpose.MEMBERSHIP:
+        if person is None or price is None:
+            raise CheckoutRefused("A membership payment needs the person and the price paid")
+        recipient, program = price.recipient, price.program
+    elif purpose == Purpose.DONATION:
+        recipient, program = Recipient.FOUNDATION, None
+    elif purpose == Purpose.OFFERING:
+        recipient, program = Recipient.DR_JAN, None
+    else:
+        raise CheckoutRefused(f"{purpose} payments cannot be recorded yet")
+    order = Order(
+        reference=new_reference(), person=person, purpose=purpose, recipient=recipient, program=program, price=price,
+        campaign=campaign if purpose == Purpose.DONATION else None, amount_minor=amount_minor, currency=currency,
+        provider=provider, email=receipt_email(person), created_by=staff, note=note,
+    )
+    order.full_clean()
+    order.save()
+    if donor and purpose != Purpose.MEMBERSHIP:
+        DonationDetail.objects.create(order=order, donor_name=donor.name, donor_email=donor.email,
+                                      donor_phone=donor.phone, is_anonymous=donor.is_anonymous, message=donor.message)
+    return confirm(
+        ProviderPayment(
+            provider=provider, reference=order.reference, status="succeeded",
+            provider_ref=receipt_number.strip() or order.reference, amount_minor=amount_minor, currency=currency,
+            paid_at=paid_at, channel=provider.lower(),
+        ),
+        recorded_by=staff,
+    )
+
+
+@transaction.atomic
+def record_refund(txn: Transaction, *, amount_minor: int, reason: str, staff: Account, provider_ref: str = "") -> Refund:
+    """Record money given back (the refund itself is made in the provider's
+    dashboard or in cash). A refund does not end a membership: staff revoke it
+    separately if they mean to."""
+    txn = Transaction.objects.select_for_update().get(pk=txn.pk)
+    refunded = txn.refunds.filter(status=Refund.Status.DONE).aggregate(s=Sum("amount_minor"))["s"] or 0
+    if amount_minor <= 0 or refunded + amount_minor > txn.amount_minor:
+        raise CheckoutRefused(f"At most {txn.currency} {(txn.amount_minor - refunded) / 100:,.2f} can be refunded")
+    refund = Refund.objects.create(transaction=txn, amount_minor=amount_minor, reason=reason,
+                                   provider_ref=provider_ref, recorded_by=staff)
+    full = refunded + amount_minor == txn.amount_minor
+    txn.status = Transaction.Status.REFUNDED if full else Transaction.Status.PARTLY_REFUNDED
+    txn.save(update_fields=["status", "updated_at"])
+    order = txn.order
+    if full and not order.transactions.exclude(status=Transaction.Status.REFUNDED).exists():
+        order.status = Status.REFUNDED
+        order.save(update_fields=["status", "updated_at"])
+    return refund
+
+
+# --- Totals ----------------------------------------------------------------------------
+
+
+def campaign_totals(campaigns) -> dict:
+    """{campaign id: (raised_minor, gift_count)}: money confirmed in the
+    campaign's own currency, less refunds."""
+    by_id = {c.id: c for c in campaigns}
+    if not by_id:
+        return {}
+    in_currency = Q()
+    for c in by_id.values():
+        in_currency |= Q(order__campaign_id=c.id, currency=c.currency)
+    rows = (Transaction.objects.filter(in_currency).values("order__campaign_id")
+            .annotate(total=Sum("amount_minor"), gifts=Count("order_id", distinct=True)))
+    refunds = (Refund.objects.filter(status=Refund.Status.DONE)
+               .filter(Q(transaction__in=Transaction.objects.filter(in_currency)))
+               .values("transaction__order__campaign_id").annotate(total=Sum("amount_minor")))
+    refunded = {r["transaction__order__campaign_id"]: r["total"] for r in refunds}
+    return {r["order__campaign_id"]: (r["total"] - refunded.get(r["order__campaign_id"], 0), r["gifts"]) for r in rows}

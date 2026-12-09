@@ -39,8 +39,10 @@ def _locked(person: Person, program: Program) -> Membership | None:
     return Membership.objects.select_for_update().filter(person=person, program=program).first()
 
 
-def _record(m: Membership, type_: str, before: dict | None, actor: Account | None, note: str) -> None:
-    MembershipEvent.objects.create(membership=m, type=type_, before=before, after=_snapshot(m), actor=actor, note=note)
+def _record(m: Membership, type_: str, before: dict | None, actor: Account | None, note: str, payment=None) -> None:
+    MembershipEvent.objects.create(
+        membership=m, type=type_, before=before, after=_snapshot(m), actor=actor, note=note, transaction=payment
+    )
 
 
 def current_membership(person: Person, program_code: str) -> Membership | None:
@@ -74,9 +76,11 @@ def grant(
     level: str | None = None,
     expires_at: datetime | None = None,
     note: str = "",
+    payment=None,
 ) -> Membership:
     """Start or renew a membership (an office grant or a confirmed payment).
-    A renewal keeps the existing level unless a new one is given."""
+    A renewal keeps the existing level unless a new one is given. `payment`
+    is the payment behind it, kept in the history."""
     program = Program.objects.get(code=program_code)
     if level and not program.has_levels:
         raise MembershipError(f"{program.code} has no levels")
@@ -90,7 +94,7 @@ def grant(
     if program.has_levels:
         m.level = level or m.level or Level.BEGINNER
     m.save()
-    _record(m, Event.RENEWED if renewing else Event.GRANTED, before, actor, note)
+    _record(m, Event.RENEWED if renewing else Event.GRANTED, before, actor, note, payment)
     return m
 
 

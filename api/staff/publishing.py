@@ -29,6 +29,7 @@ from apps.community.models import Centre
 from apps.content.models import Campaign, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, SiteBlock, Tag
 from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, Practice
 from apps.media.models import MediaAsset
+from apps.payments.models import Price
 from apps.staff import audit
 from apps.staff.permissions import Perm
 
@@ -209,6 +210,10 @@ editable("/events", Event, perms=(Perm.EVENTS,), filters={"status": "status", "c
          search=("title", "slug", "location"), ordering=("-starts_at",))
 editable("/campaigns", Campaign, perms=(Perm.CAMPAIGNS,), filters={"status": "status", "type": "type"},
          search=("title", "slug"), ordering=("position", "-created_at"))
+# Membership prices. A price that orders use cannot be deleted: switch it off
+# (is_active) and add the new one.
+editable("/prices", Price, perms=(Perm.PAYMENTS,), filters={"program": "program__code", "currency": "currency"},
+         ordering=("program__code", "currency", "-created_at"), select=("program",), drafts_only_delete=False)
 editable("/centres", Centre, perms=(Perm.CENTRES,), search=("name", "city"), ordering=("name",), drafts_only_delete=False)
 
 

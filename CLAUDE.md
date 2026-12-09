@@ -46,6 +46,15 @@ decision changes.
   Add a model there rather than writing CRUD by hand; only drafts delete.
 - **Model `ValidationError` becomes 422** `{"detail": [{field, message}]}`
   (handler in `api/v1.py`), so raise it rather than returning error bodies.
+- **Money moves only through `apps/payments/services.py`.** Prices come from
+  `price`, never from the client. Every confirmation (return trip, webhook,
+  office) ends in `services.confirm`, which locks the order, checks provider,
+  amount and currency, records the `transaction` (unique per provider and
+  provider ref) and gives the membership, all in one database transaction.
+  A mismatch gives nothing and is kept on the `webhook_event` for staff.
+- **Provider calls go through `apps/payments/providers/`** (`start_checkout`,
+  `fetch`, `parse_webhook`); tests replace their `request` function with the
+  fakes in `apps/payments/tests/fakes.py`, so no test reaches a provider.
 - No app may use the label `account` (allauth owns it).
 
 ## Commands

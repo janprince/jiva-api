@@ -21,6 +21,7 @@ from apps.content.models import Campaign, Channel, ContentItem, Event, EventRsvp
 from apps.content.services import ItemLocked, RsvpRefused
 from apps.core.models import PublishStatus
 from apps.memberships.services import Viewer
+from apps.payments import services as payments
 
 from .security import bearer_auth, optional_bearer_auth, signed_in_account
 
@@ -164,6 +165,8 @@ class CampaignOut(Schema):
     currency: str
     impact_statement: str
     status: str
+    raised_minor: int = Field(..., description="Confirmed gifts in the campaign's currency, less refunds.")
+    gift_count: int
 
 
 class CampaignDetailOut(CampaignOut):
@@ -207,8 +210,10 @@ def _event_out(event: Event, my_rsvp: str | None, **extra) -> dict:
     )
 
 
-def _campaign_out(c: Campaign, **extra) -> dict:
+def _campaign_out(c: Campaign, totals: dict, **extra) -> dict:
+    raised, gifts = totals.get(c.id, (0, 0))
     return dict(
+        raised_minor=raised, gift_count=gifts,
         slug=c.slug, title=c.title, summary=c.summary, cover_image=_image(c.cover), type=c.type,
         goal_amount_minor=c.goal_amount_minor, currency=c.currency, impact_statement=c.impact_statement,
         status=c.status, **extra,
@@ -378,10 +383,12 @@ def rsvp(request, slug: str, body: RsvpIn):
 
 @campaigns_router.get("", response=list[CampaignOut], summary="Campaigns taking donations")
 def list_campaigns(request):
-    return [_campaign_out(c) for c in services.active_campaigns()]
+    campaigns = list(services.active_campaigns())
+    totals = payments.campaign_totals(campaigns)
+    return [_campaign_out(c, totals) for c in campaigns]
 
 
 @campaigns_router.get("/{slug}", response=CampaignDetailOut, summary="A campaign")
 def get_campaign(request, slug: str):
     campaign = get_object_or_404(services.visible_campaigns(), slug=slug)
-    return _campaign_out(campaign, body=campaign.body)
+    return _campaign_out(campaign, payments.campaign_totals([campaign]), body=campaign.body)
