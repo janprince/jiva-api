@@ -1,0 +1,4 @@
+{% extends "account/email/base_message.txt" %}
+{% block content %}{% autoescape off %}Your request was approved: you now have {{ level }} access in {{ program }}{% if course %}, including {{ course }}{% endif %}. It is open the next time you load the page.{% if note %}
+
+A note from the team: {{ note }}{% endif %}{% endautoescape %}{% endblock content %}

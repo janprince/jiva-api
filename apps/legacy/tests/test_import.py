@@ -77,6 +77,58 @@ def jcf_tables():
         "website_impactstat": [dict(id=1, label="Lives touched", value=5000, prefix="", suffix="+", order=1)],
         "website_galleryitem": [dict(id=1, title="No picture", description="", image="", thumbnail="",
                                      category="events", is_published=True, created_at=T0)],
+        **office_tables(),
+    }
+
+
+def office_tables():
+    request = dict(full_name="Abena Darko", phone="+233200000009", email="", date_of_birth=None, day_of_birth="",
+                   profession="Trader", hometown="Kumasi", religion="Christian", residence="Accra", heard_from="youtube",
+                   heard_detail="", preferred_mode="Remote", note="", created_contact=True, handled_by_id=None,
+                   handled_at=None, created_at=T0, consultation_id=None, contact_id=None)
+    return {
+        "members_inquiry": [dict(id=1, contact_id=10, subject="Sleep", remark="Restless", guidance="Rest",
+                                 created_at=T0)],
+        "members_datafile": [dict(id=1, contact_id=10, file="data-files/scan.pdf", created_at=T0)],
+        "consultations_consultation": [
+            dict(id=1, contact_id=10, mode="Remote", scheduled_date=date(2026, 1, 5), done=True, sms_sent_at=T0,
+                 created_at=T0, updated_at=T0),
+        ],
+        "consultations_consultationrequest": [
+            request | dict(id=1, contact_id=10, status="booked", consultation_id=1, created_contact=False,
+                           handled_by_id=1, full_name="Kwame Mensah"),
+            request | dict(id=2, status="new"),  # contact deleted: a person is made from the form
+            request | dict(id=3, contact_id=12, status="closed"),
+        ],
+        "website_volunteeropportunity": [dict(id=1, title="Ushering", description="Welcome guests", location="Accra",
+                                              commitment="Sundays", skills=["care"], is_active=True, created_at=T0)],
+        "website_contactsubmission": [dict(id=1, name="Kojo", email="kojo@example.com", subject="Hello",
+                                           message="Hi", is_read=True, created_at=T0)],
+        "website_volunteerapplication": [dict(id=1, name="Yaw", email="yaw@example.com", phone="0244111222",
+                                              centre_preference="", skills="", availability="Weekends", message="",
+                                              status="accepted", created_at=T0)],
+        "website_joincentrerequest": [dict(id=1, name="Efe", email="efe@example.com", phone="+233244555666",
+                                           centre_id=1, message="", status="pending", created_at=T0)],
+        "website_newslettersubscriber": [dict(id=1, email="Reader@Example.com", is_active=True, subscribed_at=T0),
+                                         dict(id=2, email="gone@example.com", is_active=False, subscribed_at=T0)],
+        "website_foundationregistration": [dict(id=1, name="Kofi", email="kofi@example.com", phone="", country="Ghana",
+                                                region="", created_at=T0, reviewed_at=T0, reviewed_by_id=1)],
+        "staff_mgmt_serviceunit": [dict(id=1, name="Media", description="", icon="megaphone", lead_id=1,
+                                        portal_roles=["media_operations"], is_active=True, created_at=T0)],
+        "staff_mgmt_worker": [dict(id=1, contact_id=12, title="Editor", service_type="part_time", status="active",
+                                   unit_id=1, started_on=date(2024, 1, 1), ended_on=None, duties="", availability="",
+                                   skills="", allowance=Decimal("500.00"), allowance_currency="GHS", emergency_name="",
+                                   emergency_phone="", notes="", created_at=T0)],
+        "staff_mgmt_worker_other_units": [dict(id=1, worker_id=1, serviceunit_id=1)],
+        "staff_mgmt_serviceentry": [dict(id=1, worker_id=1, kind="appreciation", occurred_on=date(2025, 6, 1),
+                                         text="Thank you", recorded_by_id=1, created_at=T0)],
+        "staff_mgmt_representative": [dict(id=1, contact_id=11, country="United Kingdom", region="London",
+                                           created_at=T0)],
+        "resources_digitalresource": [dict(id=1, title="Inner Space", url="https://drbaffourjan.com", category="platform",
+                                           audience="students", language="", description="", share_privately=False,
+                                           position=1, is_active=True, created_at=T0)],
+        "teachings_teaching": [dict(id=1, topic="The breath", format="lecture", language="twi", status="archive",
+                                    description="", created_at=T0)],
     }
 
 
@@ -120,6 +172,14 @@ def dbj_tables():
         "LessonPractice": [dict(lessonId="l1", practiceId="pr1", startsAtSec=30, order=0)],
         "LessonProgress": [dict(id="lp1", userId="u1", lessonId="l1", lastPositionSec=120, completed=True,
                                 updatedAt=T0)],
+        "access_requests": [
+            dict(id="ar1", user_id="u2", requested_level="ADVANCED", current_level="BEGINNER", course_id="c1",
+                 course_slug="path-to-truth", message="Please", status="PENDING", reviewed_at=None, reviewed_by=None,
+                 review_note=None, created_at=T0),
+            dict(id="ar2", user_id="u2", requested_level="INTERMEDIATE", current_level="BEGINNER", course_id=None,
+                 course_slug=None, message=None, status="CANCELED", reviewed_at=None, reviewed_by=None,
+                 review_note=None, created_at=T0),
+        ],
     }
 
 
@@ -264,6 +324,49 @@ def test_people_in_both_systems_are_listed_for_staff():
     duplicates = [i for i in dbj_run.issues if i.kind == "possible duplicate"]
     assert len(duplicates) == 2  # Kwame's email and phone
     assert all(str(person("jcf:10").pk) in i.message and str(person("dbj:u1").pk) in i.message for i in duplicates)
+
+
+def test_the_office_records_come_across():
+    from apps.content.models import TeachingTopic
+    from apps.office.models import Consultation, DigitalResource, Inquiry, PersonFile, Request, Subscription
+    from apps.service.models import Representative, ServiceEntry, ServiceMember, ServiceUnit
+
+    import_both()
+    kwame = person("jcf:10")
+    assert Inquiry.objects.get().person == kwame and PersonFile.objects.get().storage_key == "data-files/scan.pdf"
+    booked = Consultation.objects.get(legacy_id="jcf:1")
+    assert (booked.status, booked.mode, booked.heard_from, booked.preferred_mode) == ("DONE", "REMOTE", "YOUTUBE", "REMOTE")
+    assert booked.handled_by.person.given_name == "Efua"
+    waiting = Consultation.objects.get(status="REQUESTED")
+    assert waiting.person.name == "Abena Darko" and waiting.created_person
+    assert Consultation.objects.get(status="CANCELLED").person == person("jcf:12")
+
+    by_kind = {r.kind: r for r in Request.objects.all()}
+    assert by_kind["CONTACT"].status == "REVIEWED" and by_kind["VOLUNTEER"].phone == "+233244111222"
+    assert by_kind["JOIN_CENTRE"].centre.slug == "accra" and by_kind["JOIN_FOUNDATION"].status == "REVIEWED"
+    assert {(s.email, s.unsubscribed_at is None) for s in Subscription.objects.all()} == {
+        ("reader@example.com", True), ("gone@example.com", False)}
+
+    member = ServiceMember.objects.get()
+    assert (member.person, member.type, member.allowance_minor) == (person("jcf:12"), "PART_TIME", 50000)
+    unit = ServiceUnit.objects.get()
+    assert unit.allowed_roles == ["MEDIA_OPERATIONS"] and unit.lead == member
+    assert not member.other_units.exists()  # the main unit is not repeated
+    assert ServiceEntry.objects.get().kind == "APPRECIATION"
+    assert Representative.objects.get().country == "GB"
+    assert DigitalResource.objects.get().audience == "STUDENTS"
+    topic = TeachingTopic.objects.get()
+    assert (topic.language, topic.status) == ("tw", "ARCHIVED")
+
+
+def test_level_up_requests_come_across():
+    from apps.memberships.models import AccessRequest
+
+    import_both()
+    waiting = AccessRequest.objects.get(status="PENDING")
+    assert waiting.course.slug == "path-to-truth" and waiting.person.legacy_id.startswith("dbj")
+    withdrawn = AccessRequest.objects.get(status="DECLINED")
+    assert "Withdrawn" in withdrawn.decision_note
 
 
 def test_running_again_imports_nothing_twice():

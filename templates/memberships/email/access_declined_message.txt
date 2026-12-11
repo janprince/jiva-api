@@ -1,0 +1,6 @@
+{% extends "account/email/base_message.txt" %}
+{% block content %}{% autoescape off %}We looked at your request for {{ level }} access in {{ program }}{% if course %} ({{ course }}){% endif %} and can't open it for you yet.{% if note %}
+
+A note from the team: {{ note }}{% endif %}
+
+You can keep learning with the courses already open to you.{% endautoescape %}{% endblock content %}

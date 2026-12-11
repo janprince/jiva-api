@@ -26,9 +26,10 @@ from ninja.errors import HttpError
 from pydantic import create_model
 
 from apps.community.models import Centre
-from apps.content.models import Campaign, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, SiteBlock, Tag
+from apps.content.models import TeachingTopic, Campaign, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, SiteBlock, Tag
 from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, Practice
 from apps.media.models import MediaAsset
+from apps.office.models import DigitalResource, VolunteerOpportunity
 from apps.payments.models import Price
 from apps.staff import audit
 from apps.staff.permissions import Perm
@@ -92,9 +93,12 @@ def editable(
     select: tuple[str, ...] = (),
     prepare: Callable[[models.Model], None] | None = None,
     drafts_only_delete: bool = True,
+    any_staff_reads: bool = False,
 ) -> None:
     """Register list, get, create, edit and delete for `model` at `path`.
-    `filters` maps query parameter names to model lookups."""
+    `filters` maps query parameter names to model lookups. With
+    `any_staff_reads`, every staff role may list and open them; `perms` still
+    guard changes."""
     In, Patch, Out = _schemas(model)
     name = model._meta.db_table
     filters = dict(filters or {})
@@ -109,9 +113,13 @@ def editable(
     def get(object_id):
         return get_object_or_404(queryset(), id=object_id)
 
+    def can_read(request):
+        if not any_staff_reads:
+            require(request, *perms)
+
     @router.get(path, response=PageOut[Out], operation_id=f"staff_{name}_list", by_alias=True, summary=f"List {name}")
     def list_(request, page: Query[PageIn], query: Query[Filters]):
-        require(request, *perms)
+        can_read(request)
         qs = queryset()
         for key, value in query.dict().items():
             if value is None:
@@ -127,7 +135,7 @@ def editable(
 
     @router.get(f"{path}/{{object_id}}", response=Out, operation_id=f"staff_{name}_get", by_alias=True, summary=f"Get one {name}")
     def get_(request, object_id: UUID):
-        require(request, *perms)
+        can_read(request)
         return get(object_id)
 
     @router.post(path, response={201: Out}, operation_id=f"staff_{name}_create", by_alias=True, summary=f"Create {name}")
@@ -214,6 +222,14 @@ editable("/campaigns", Campaign, perms=(Perm.CAMPAIGNS,), filters={"status": "st
 # (is_active) and add the new one.
 editable("/prices", Price, perms=(Perm.PAYMENTS,), filters={"program": "program__code", "currency": "currency"},
          ordering=("program__code", "currency", "-created_at"), select=("program",), drafts_only_delete=False)
+# The website team's lists
+editable("/teaching-topics", TeachingTopic, perms=CONTENT, filters={"status": "status", "format": "format"},
+         search=("topic", "description"), ordering=("topic",), drafts_only_delete=False)
+editable("/resources", DigitalResource, perms=CONTENT, any_staff_reads=True,
+         filters={"category": "category", "audience": "audience", "is_active": "is_active"},
+         search=("title", "description", "url"), ordering=("position", "title"), drafts_only_delete=False)
+editable("/volunteer-opportunities", VolunteerOpportunity, perms=CONTENT, filters={"is_active": "is_active"},
+         search=("title",), drafts_only_delete=False)
 editable("/centres", Centre, perms=(Perm.CENTRES,), search=("name", "city"), ordering=("name",), drafts_only_delete=False)
 
 

@@ -78,6 +78,17 @@ decision changes.
   SENDING or FAILED rows automatically: they may have been delivered.
 - Our own emails use `apps.core.mail.send_templated` with templates in
   `templates/`; send them with `transaction.on_commit`.
+- **Public forms** (`api/forms.py`) call `limited(request, scope)` first and
+  never edit a record the office keeps: a guest is matched only on name +
+  phone (or a sign-in email) and linked, never changed.
+- **Private files** go straight to R2 through links from `apps.core.storage`
+  (no file bytes through the API, no public bucket). Tests never reach R2: an
+  autouse fixture signs with made-up keys; `storage_calls` shows deletes.
+- **Service units bound roles**: giving a role or creating a staff account
+  checks `service.rules.role_refusal`. It never grants anything.
+- **Level-up approvals never lower a level** (`memberships.access_requests`).
+- Locking a row that was `select_related` through a nullable join needs
+  `select_for_update(of=("self",))` (Postgres refuses otherwise).
 - No app may use the label `account` (allauth owns it).
 
 ## Commands

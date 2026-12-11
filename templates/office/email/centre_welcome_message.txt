@@ -1,0 +1,6 @@
+{% extends "account/email/base_message.txt" %}
+{% block content %}{% autoescape off %}Your request to join {{ centre }} has been accepted. Welcome!{% if whatsapp_link %}
+
+Join the centre's WhatsApp group: {{ whatsapp_link }}{% endif %}{% if telegram_link %}
+
+Or its Telegram group: {{ telegram_link }}{% endif %}{% endautoescape %}{% endblock content %}

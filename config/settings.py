@@ -44,6 +44,8 @@ INSTALLED_APPS = [
     "apps.payments",
     "apps.legacy",
     "apps.messaging",
+    "apps.office",
+    "apps.service",
 ]
 
 MIDDLEWARE = [
@@ -227,6 +229,13 @@ ARKESEL_API_KEY = env("ARKESEL_API_KEY", default="")
 ARKESEL_SENDER_ID = env("ARKESEL_SENDER_ID", default="JCF")  # at most 11 characters
 ARKESEL_URL = env("ARKESEL_URL", default="https://sms.arkesel.com")
 PHONE_DEFAULT_REGION = "GH"
+
+# Private files (staff-only documents) on Cloudflare R2. Links are signed by the
+# API for a few minutes; the bucket must not be public.
+R2_ENDPOINT = env("R2_ENDPOINT", default="")  # https://<account id>.r2.cloudflarestorage.com
+R2_ACCESS_KEY_ID = env("R2_ACCESS_KEY_ID", default="")
+R2_SECRET_ACCESS_KEY = env("R2_SECRET_ACCESS_KEY", default="")
+R2_PRIVATE_BUCKET = env("R2_PRIVATE_BUCKET", default="")
 
 # --- Payments (apps/payments) ------------------------------------------------------
 # Paystack takes cedis, Stripe takes dollars. A provider without keys is simply

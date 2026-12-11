@@ -142,22 +142,42 @@ it is limited to. Roles and their permissions: design doc, section 5.3.
 
 | Area | Endpoints |
 |---|---|
-| Caller, form choices | `GET /me`, `GET /lookups` |
+| Caller, form choices, overview | `GET /me`, `GET /lookups`, `GET /overview` (counts the caller's role can act on) |
 | People | `GET/POST /people` (search `q` by name, phone or email; `centre_id`, `program`, `has_account`), `GET/PATCH /people/{id}` |
 | Contact details | `POST /people/{id}/contact-points`, `PATCH/DELETE /people/{id}/contact-points/{point_id}` |
 | Care record | `PUT /people/{id}/care-record` |
 | Centres | `PUT/DELETE /people/{id}/centres/{centre_id}` (leaving keeps the row, with a date) |
 | Memberships | `POST /people/{id}/memberships/{program}/grant`, `/revoke`, `/level`; `GET …/history` |
+| Level requests | `GET /access-requests?status=PENDING`, `POST /access-requests/{id}/approve`, `/decline` (with a `note` for the student's email). Approving never lowers a level |
+| Inquiries, files | `GET/POST /people/{id}/inquiries`, `PATCH/DELETE /inquiries/{id}`; `POST /people/{id}/files/upload` (gives an R2 upload link: PUT the bytes there), `POST /people/{id}/files` (records it), `GET /people/{id}/files` (with 5-minute download links), `DELETE /files/{id}` |
+| Consultations | `GET /consultations` (`status`, `scheduled_from`, `scheduled_to`, `person_id`, `q`), `GET /consultations/{id}`, `POST /consultations` (book for someone), `POST /consultations/{id}/schedule` (book or move; `send_sms`), `/text`, `/done`, `/cancel` |
+| Inbox | `GET /inbox` (`kind`, `status`, `centre_id`, `q`), `GET /inbox/counts`, `GET /inbox/{id}`, `POST /inbox/{id}/review`, `/accept` (a centre or Foundation sign-up becomes a member; centre welcome by SMS or email), `/decline`; newsletter: `GET /subscribers`, `POST /subscribers/{id}/unsubscribe` |
+| Service team | `GET/POST /service/units`, `PATCH /service/units/{id}` (only Admins change `allowed_roles`); `GET/POST /service/members` (`concerns=true` for those to review), `GET/PATCH /service/members/{id}` (changes to type, status, units or allowance are added to the journey), `POST /service/members/{id}/journey`; `GET/POST /service/representatives`, `PATCH/DELETE /service/representatives/{id}` |
 | Team, audit | `GET /team`, `POST /role-assignments`, `DELETE /role-assignments/{id}`, `GET /audit` (giving or taking a role signs the person out everywhere) |
 | Staff accounts | `POST /accounts` (starting password; they must choose their own first), `POST /accounts/{id}/password`, `/deactivate`, `/activate`, `/sign-out`, `PUT /accounts/{id}/email`. Not for your own account or an Admin's. Until the password is changed, everything but `GET /me` answers `403` with `code: password_change_required` |
 | Bulk SMS | `POST /sms/preview`, `POST /sms/broadcasts` (with a fresh `client_token`), `GET /sms/broadcasts`, `GET /sms/broadcasts/{id}`, `GET …/recipients?status=`, `POST …/cancel`, `POST …/retry`. Admin and Administrator only. Sent by `manage.py sms_worker` |
 | Payments | `GET /orders` (`status`, `purpose`, `provider`, `recipient`, `currency`, `campaign_id`, `person_id`, `paid_from`, `paid_to`, `q`), `GET /orders/{id}` (transactions, refunds, donor), `POST /orders/{id}/check`, `POST /payments` (cash, MoMo, bank), `POST /transactions/{id}/refunds`, `GET /webhook-events?failed=true`; prices at `/prices` |
-| Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`; `GET /events/{id}/rsvps` |
+| Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`, `volunteer-opportunities`, `teaching-topics`, `resources` (every role may read resources); `GET /events/{id}/rsvps` |
 
 Lists take `page` and `size` (max 200) and return `items` and `total`. Foreign
 keys are sent and returned as `…_id`. Validation problems return `422` with
 `detail: [{field, message}]`. Only drafts can be deleted (`409` otherwise:
 archive by setting the status).
+
+## Public forms (`/v1`)
+
+No sign-in needed (a signed-in caller is used as themselves); each is limited
+per address and answers `429` when it is used too often.
+
+| Form | Endpoint |
+|---|---|
+| Ask for a consultation | `POST /consultations` (a repeat while the first waits answers `200` with `received: false`) |
+| Message the Foundation | `POST /messages` |
+| Volunteer | `GET /volunteer-opportunities`, `POST /volunteer-applications` |
+| Join a centre | `POST /centre-requests` (`centre` is its slug) |
+| Join the Foundation | `POST /foundation-registrations` (signed in: joins at once) |
+| Newsletter | `POST /subscriptions`, `POST /subscriptions/unsubscribe` (token from the letter) |
+| Ask for a higher level (signed in) | `POST /learning/access-requests` (`course` slug), `GET /learning/access-requests` |
 
 ## Layout
 
@@ -170,7 +190,11 @@ apps/identity      account (the Django user), sign_in_link, allauth adapters (em
                    tokens from our own endpoints (tokens.py), sign out everywhere (sessions.py)
 apps/messaging     Arkesel SMS (sms.py), sms_broadcast, sms_recipient, bulk sending (services.py), sms_worker
 apps/community     centre, centre_affiliation
-apps/memberships   program, membership, membership_event, and the membership rules (services.py)
+apps/office        inquiry, person_file, consultation (rules and texts: consultations.py), request (the
+                   website inbox: inbox.py), subscription, volunteer_opportunity, digital_resource
+apps/service       service_unit, service_member, service_member_unit, service_entry, representative (rules.py)
+apps/memberships   program, membership, membership_event, access_request; the membership rules (services.py)
+                   and level-up requests (access_requests.py)
 apps/media         media_asset (videos, audio, images, documents, wherever hosted)
 apps/learning      course, lesson, lesson_media, practice, lesson_practice, lesson_progress, and the access rules (services.py)
 apps/staff         role, role_assignment, audit_log, permissions per role (permissions.py), audit writing (audit.py)
@@ -178,7 +202,7 @@ apps/content       channel, content_item, content_media, tag, content_tag, saved
                    dismissal, event, event_rsvp, campaign, site_block, and who may open what (services.py)
 apps/payments      price, order, donation_detail, transaction, refund, webhook_event; the payment rules
                    (services.py) and the Paystack and Stripe clients (providers/)
-apps/legacy        legacy_record and the import of the old systems (jcf.py, dbj.py, clean.py)
+apps/legacy        legacy_record and the import of the old systems (jcf.py, office.py, dbj.py, clean.py)
 ```
 
 ## Importing the old systems
@@ -197,4 +221,6 @@ uv run python manage.py import_legacy --dry-run --report /somewhere/private/repo
 - The console shows counts only. Issues for staff (repaired or unreadable
   phones, possible duplicates, roles to check) name people, so they go only to
   the `--report` CSV: keep it out of the repository.
-- What is imported, and what is left for the office features: design doc section 6.
+- Staff files keep their old keys (`data-files/…`); copy those objects into the
+  private bucket under the same keys before cutover.
+- What is imported, and what is not: design doc section 6.

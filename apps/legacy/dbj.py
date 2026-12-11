@@ -51,6 +51,7 @@ def run(src, ctx: Run, *, media_url: str) -> None:
     courses(src, ctx, media_url)
     practices(src, ctx)
     progress(src, ctx)
+    access_requests(src, ctx)
 
 
 def _stamp(obj, created_at) -> None:
@@ -348,3 +349,39 @@ def progress(src, ctx: Run) -> None:
                                             completed_at=p.get("updatedAt") if p.get("completed") else None)
         ctx.remember("LessonProgress", p["id"], row)
         ctx.count("lesson_progress")
+
+
+def access_requests(src, ctx: Run) -> None:
+    """Level-up requests. A cancelled one (the student withdrew it) is kept as
+    declined with a note. Who reviewed it is kept in the note: the old column
+    holds a name or id, not something we can match to an account."""
+    from apps.memberships.models import AccessRequest, Level, Program
+
+    program = Program.objects.get(code=Program.INNER_SPACE)
+    for r in src.table("access_requests"):
+        if ctx.target_id("access_requests", r["id"]):
+            continue
+        account = ctx.get("users", r["user_id"], Account)
+        if account is None:
+            continue
+        status = clean.text(r.get("status")).upper()
+        notes = [clean.text(r.get("review_note"))]
+        if status == "CANCELED":
+            status, notes = AccessRequest.Status.DECLINED, notes + ["Withdrawn by the student."]
+        if clean.text(r.get("reviewed_by")):
+            notes.append(f"Reviewed by {clean.text(r['reviewed_by'])} on drbaffourjan.com.")
+        if status not in AccessRequest.Status.values:
+            status = AccessRequest.Status.DECLINED
+        course = ctx.get("Course", r["course_id"], Course) if r.get("course_id") else None
+        req = AccessRequest(person=account.person, program=program,
+                            requested_level=clean.choice(r.get("requested_level"), Level.values) or Level.ADVANCED,
+                            current_level=clean.choice(r.get("current_level"), Level.values), course=course,
+                            message=(r.get("message") or "").strip(), status=status, decided_at=r.get("reviewed_at"),
+                            decision_note="\n".join(n for n in notes if n), legacy_id=f"dbj:{r['id']}")
+        if status == AccessRequest.Status.PENDING and AccessRequest.objects.filter(
+                person=req.person, program=program, status=AccessRequest.Status.PENDING).exists():
+            req.status, req.decision_note = AccessRequest.Status.DECLINED, "A second request while one was waiting."
+        req.save()
+        _stamp(req, r.get("created_at"))
+        ctx.remember("access_requests", r["id"], req)
+        ctx.count(f"access_request ({req.status.lower()})")

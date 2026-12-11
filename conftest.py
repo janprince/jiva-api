@@ -33,6 +33,30 @@ def _never_reach_arkesel(monkeypatch):
     monkeypatch.setattr(arkesel, "request", refuse)
 
 
+@pytest.fixture(autouse=True)
+def _never_reach_file_storage(monkeypatch, settings):
+    """No test may call R2. Links are signed with made-up credentials; tests
+    that delete files see `storage_calls`."""
+    from apps.core import storage
+
+    settings.R2_ENDPOINT = "https://account.r2.cloudflarestorage.com"
+    settings.R2_ACCESS_KEY_ID, settings.R2_SECRET_ACCESS_KEY = "test-key-id", "test-secret"
+    settings.R2_PRIVATE_BUCKET = "jiva-private"
+    calls = []
+
+    def fake(method, url, timeout=10):
+        calls.append((method, url))
+        return 204
+
+    monkeypatch.setattr(storage, "request", fake)
+    return calls
+
+
+@pytest.fixture
+def storage_calls(_never_reach_file_storage):
+    return _never_reach_file_storage
+
+
 pytest_plugins = ["apps.messaging.tests.fakes"]
 
 

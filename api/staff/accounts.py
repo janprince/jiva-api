@@ -23,6 +23,7 @@ from apps.identity.models import Account
 from apps.identity.sessions import end_all_sessions
 from apps.people.models import ContactPoint, Person
 from apps.people.normalize import normalize_email
+from apps.service import rules as service_rules
 from apps.staff import audit
 from apps.staff.models import Role, RoleAssignment
 from apps.staff.permissions import CENTRE_ROLES, Perm
@@ -105,6 +106,8 @@ def create_account(request, body: AccountIn):
             accounts.fill_names(person, body.given_name.strip(), body.family_name.strip())
         else:
             person = Person.objects.create(given_name=body.given_name.strip(), family_name=body.family_name.strip())
+        if refusal := service_rules.role_refusal(person, role.code):
+            raise HttpError(409, refusal)
         account = Account(person=person, must_change_password=True, welcomed_at=timezone.now())
         validate_password(body.password, account)
         account.set_password(body.password)

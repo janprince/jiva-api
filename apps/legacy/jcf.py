@@ -1,11 +1,13 @@
 """
 Importing the JCF portal (Django, Neon): centres, contacts, the portal's
 staff, the foundation website's content (articles, causes, events, website
-blocks) and real donations.
+blocks), real donations, and the office's records (apps/legacy/office.py:
+inquiries, contact files, consultations, the website inbox, subscribers, the
+service team, resources, teaching topics).
 
-Not imported yet, because their new tables come with the office features:
-inquiries, consultations, data files, service units and workers, contact-form
-messages, centre and volunteer requests, newsletter subscribers, resources.
+Not imported: the website's gallery, team and testimonials beyond what
+site_blocks carries, and the portal's own audit trail of Inner Space changes
+(drbaffourjan.com's membership history is imported from its own database).
 """
 
 from django.utils import timezone
@@ -22,7 +24,7 @@ from apps.payments.models import Order, Provider, Purpose, Recipient
 from apps.people.models import CareRecord, ContactPoint, Gender, Person, Weekday
 from apps.staff.models import Role, RoleAssignment
 
-from . import clean
+from . import clean, office
 from .run import Run
 
 # The JCF website's seed command (website/management/commands/seed_website_data.py)
@@ -47,6 +49,7 @@ def run(src, ctx: Run, *, media_url: str) -> None:
     donations(src, ctx)
     events(src, ctx, images)
     site_blocks(src, ctx, images)
+    office.run(src, ctx)
 
 
 def _stamp(obj, created_at) -> None:
@@ -86,6 +89,8 @@ def centres(src, ctx: Run) -> None:
         code, raw_country = clean.country(c.get("country"))
         centre = Centre.objects.create(
             name=clean.text(c["name"]), slug=c["slug"], country=code, address=clean.text(c.get("address")),
+            city=clean.text(c.get("location"))[:255], whatsapp_link=clean.text(c.get("whatsapp_link"))[:500],
+            telegram_link=clean.text(c.get("telegram_link"))[:500],
             description=clean.text(c.get("description")), contact_email=clean.email(c.get("contact_email")) or "",
             latitude=c.get("latitude"), longitude=c.get("longitude"), is_active=c.get("is_active", True),
             legacy_id=f"jcf:{c['id']}",

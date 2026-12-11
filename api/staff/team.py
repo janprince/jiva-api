@@ -12,6 +12,7 @@ from apps.community.models import Centre
 from apps.content.models import Channel
 from apps.identity.models import Account
 from apps.memberships.models import Level, Program
+from apps.service import rules as service_rules
 from apps.staff import audit
 from apps.staff.models import AuditLog, Role, RoleAssignment
 from apps.staff.permissions import CENTRE_ROLES, Perm
@@ -143,6 +144,8 @@ def assign_role(request, body: AssignmentIn):
     if (role.code in CENTRE_ROLES) != (body.centre_id is not None):
         raise HttpError(422, "Centre leaders need a centre; other roles cannot have one.")
     centre = get_object_or_404(Centre, id=body.centre_id) if body.centre_id else None
+    if refusal := service_rules.role_refusal(account.person, role.code):
+        raise HttpError(409, refusal)
     assignment, created = RoleAssignment.objects.get_or_create(
         account=account, role=role, centre=centre, defaults={"granted_by": request.user},
     )

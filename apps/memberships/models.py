@@ -122,3 +122,41 @@ class MembershipEvent(Model):
         db_table = "membership_event"
         ordering = ["created_at"]
         constraints = [one_of("type", EventType, table="membership_event")]
+
+
+class AccessRequestStatus(models.TextChoices):
+    PENDING = "PENDING", "Waiting for staff"
+    APPROVED = "APPROVED", "Approved"
+    DECLINED = "DECLINED", "Declined"
+
+
+class AccessRequest(Model):
+    """A student asks for a higher level (a locked course's "request access").
+    Approving raises their membership level, never lowers it."""
+
+    Status = AccessRequestStatus
+
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="access_requests")
+    program = models.ForeignKey(Program, on_delete=models.PROTECT, related_name="access_requests")
+    requested_level = models.CharField(max_length=12, choices=Level.choices)
+    current_level = models.CharField(max_length=12, choices=Level.choices, blank=True)
+    course = models.ForeignKey("learning.Course", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    message = models.TextField(blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    decided_by = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True, help_text="Shown to the student in the decision email.")
+    legacy_id = models.CharField(max_length=64, null=True, blank=True, unique=True)
+
+    class Meta:
+        db_table = "access_request"
+        ordering = ["-created_at"]
+        constraints = [
+            one_of("status", AccessRequestStatus, table="access_request"),
+            one_of("requested_level", Level, table="access_request"),
+            one_of("current_level", Level, table="access_request", blank=True),
+            # One open request per person and program at a time.
+            models.UniqueConstraint(fields=["person", "program"], condition=models.Q(status="PENDING"),
+                                    name="access_request_one_pending"),
+        ]
+        indexes = [models.Index(fields=["status", "-created_at"], name="access_request_by_status")]

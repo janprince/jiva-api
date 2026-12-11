@@ -336,3 +336,37 @@ class SiteBlock(Model):
             one_of("status", PublishStatus, table="site_block"),
         ]
         indexes = [models.Index(fields=["site", "kind", "status"], name="site_block_lookup")]
+
+
+class TeachingFormat(models.TextChoices):
+    LECTURE = "LECTURE", "Lecture"
+    INTERVIEW = "INTERVIEW", "Interview"
+    LIVE = "LIVE", "Live"
+    DOCUMENTARY = "DOCUMENTARY", "Documentary"
+    PROMOTIONAL = "PROMOTIONAL", "Promotional"
+
+
+class TeachingTopicStatus(models.TextChoices):
+    PENDING = "PENDING", "Planned or in progress"
+    PUBLISHED = "PUBLISHED", "Published"
+    ARCHIVED = "ARCHIVED", "Archived"
+
+
+class TeachingTopic(Model):
+    """The media team's list of teaching topics and where each stands (the JCF
+    portal's Teachings page). The published videos themselves are content items."""
+
+    topic = models.CharField(max_length=255, unique=True)
+    format = models.CharField(max_length=12, choices=TeachingFormat.choices, default=TeachingFormat.LECTURE)
+    language = models.CharField(max_length=10, default="en", help_text="ISO 639-1 code, e.g. en, tw.")
+    status = models.CharField(max_length=10, choices=TeachingTopicStatus.choices, default=TeachingTopicStatus.PENDING)
+    description = models.TextField(blank=True)
+    legacy_id = models.CharField(max_length=64, null=True, blank=True, unique=True)
+
+    class Meta:
+        db_table = "teaching_topic"
+        ordering = ["topic"]
+        constraints = [
+            one_of("format", TeachingFormat, table="teaching_topic"),
+            one_of("status", TeachingTopicStatus, table="teaching_topic"),
+        ]

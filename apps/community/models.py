@@ -14,6 +14,9 @@ class Centre(Model):
     description = models.TextField(blank=True)
     contact_email = models.EmailField(blank=True)
     contact_phone = models.CharField(max_length=20, blank=True)
+    # Sent to people whose request to join is accepted.
+    whatsapp_link = models.URLField(max_length=500, blank=True)
+    telegram_link = models.URLField(max_length=500, blank=True)
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     is_active = models.BooleanField(default=True)

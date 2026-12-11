@@ -10,12 +10,15 @@ from datetime import datetime
 from uuid import UUID
 
 from django.shortcuts import get_object_or_404
-from ninja import Field, Router, Schema
+from ninja import Field, Router, Schema, Status
 from ninja.errors import HttpError
 
 from apps.learning import services
 from apps.learning.models import Course, Lesson
 from apps.learning.services import LessonLocked, Viewer
+from apps.memberships import access_requests
+from apps.memberships.access_requests import AccessRequestRefused
+from apps.memberships.models import AccessRequest, Program
 
 from .security import bearer_auth, optional_bearer_auth, signed_in_account
 
@@ -252,3 +255,58 @@ def continue_watching(request):
             lesson=_lesson_row(lesson, locked=viewer.lesson_locked(lesson), progress=p),
         ))
     return out
+
+
+# --- Asking for a higher level --------------------------------------------------------
+
+
+class AccessRequestIn(Schema):
+    course: str | None = Field(None, description="The locked course's slug; asks for its level.")
+    program: str = Field("INNER_SPACE", description="Used with `level` when no course is given.")
+    level: str | None = Field(None, description="BEGINNER, INTERMEDIATE or ADVANCED, when no course is given.")
+    message: str = Field("", max_length=2000)
+
+
+class AccessRequestOut(Schema):
+    id: UUID
+    program: str
+    requested_level: str
+    current_level: str
+    course: str | None
+    status: str
+    decision_note: str
+    created_at: datetime
+    decided_at: datetime | None
+
+
+def _access_request_out(r) -> AccessRequestOut:
+    return AccessRequestOut(id=r.id, program=r.program.code, requested_level=r.requested_level,
+                            current_level=r.current_level, course=r.course.slug if r.course else None,
+                            status=r.status, decision_note=r.decision_note, created_at=r.created_at,
+                            decided_at=r.decided_at)
+
+
+@router.post("/access-requests", response={201: AccessRequestOut, 200: AccessRequestOut}, auth=bearer_auth,
+             summary="Ask for a higher level")
+def ask_for_access(request, body: AccessRequestIn):
+    """From a locked course (pass its slug). Staff decide; the student gets an
+    email either way. A request already waiting is returned (200)."""
+    person = signed_in_account(request).person
+    if body.course:
+        course = _published_course(body.course)
+        if not course.min_level:
+            raise HttpError(409, "This course opens with membership, not a level.")
+        program, level = course.program, course.min_level
+    else:
+        course, program, level = None, get_object_or_404(Program, code=body.program), body.level or ""
+    try:
+        req, created = access_requests.ask(person, program=program, level=level, course=course, message=body.message)
+    except AccessRequestRefused as e:
+        raise HttpError(409, str(e)) from None
+    return Status(201 if created else 200, _access_request_out(req))
+
+
+@router.get("/access-requests", response=list[AccessRequestOut], auth=bearer_auth, summary="My access requests")
+def my_access_requests(request):
+    return [_access_request_out(r) for r in AccessRequest.objects.filter(person=signed_in_account(request).person)
+            .select_related("program", "course")]

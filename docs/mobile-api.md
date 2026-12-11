@@ -1696,6 +1696,6 @@ curl -X POST "$API/v1/payments/checkout" \
 | Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
 | Push notifications, device registration | Planned. |
 | Account deletion | Planned (needed for the app stores). |
-| Office requests (consultations, prayer and other requests) | Planned. |
+| Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
 | Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |
