@@ -1,8 +1,12 @@
 """
-Private file storage on Cloudflare R2 (S3-compatible): staff-only documents
-such as the files kept on a person. Nothing here is ever public: uploads and
-downloads use links signed for a few minutes (AWS Signature Version 4, query
-form), so file bytes never pass through the API.
+File storage on Cloudflare R2 (S3-compatible), with links signed for a few
+minutes (AWS Signature Version 4, query form), so file bytes never pass
+through the API.
+
+- The private bucket holds staff-only documents (files kept on a person);
+  they are downloaded only through signed links.
+- The public bucket holds website and app images; staff upload through a
+  signed link and the image is then served from R2_PUBLIC_URL.
 
 Tests replace `request` (the one network call, for deleting) and never need
 real credentials; signing itself is pure.
@@ -25,9 +29,16 @@ class StorageError(Exception):
     pass
 
 
+def _credentials() -> bool:
+    return bool(settings.R2_ENDPOINT and settings.R2_ACCESS_KEY_ID and settings.R2_SECRET_ACCESS_KEY)
+
+
 def is_configured() -> bool:
-    return bool(settings.R2_ENDPOINT and settings.R2_ACCESS_KEY_ID and settings.R2_SECRET_ACCESS_KEY
-                and settings.R2_PRIVATE_BUCKET)
+    return _credentials() and bool(settings.R2_PRIVATE_BUCKET)
+
+
+def public_is_configured() -> bool:
+    return _credentials() and bool(settings.R2_PUBLIC_BUCKET and settings.R2_PUBLIC_URL)
 
 
 def _hmac(key: bytes, msg: str) -> bytes:
@@ -57,11 +68,12 @@ def presign(method: str, *, host: str, path: str, access_key: str, secret_key: s
     return f"{scheme}://{host}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}"
 
 
-def _url(method: str, key: str, expires: int) -> str:
-    if not is_configured():
+def _url(method: str, key: str, expires: int, *, public: bool = False) -> str:
+    if not (public_is_configured() if public else is_configured()):
         raise StorageError("File storage is not set up (R2_* settings).")
     endpoint = urllib.parse.urlsplit(settings.R2_ENDPOINT)
-    return presign(method, host=endpoint.netloc, path=f"/{settings.R2_PRIVATE_BUCKET}/{key}",
+    bucket = settings.R2_PUBLIC_BUCKET if public else settings.R2_PRIVATE_BUCKET
+    return presign(method, host=endpoint.netloc, path=f"/{bucket}/{key}",
                    access_key=settings.R2_ACCESS_KEY_ID, secret_key=settings.R2_SECRET_ACCESS_KEY,
                    region=REGION, expires=expires, scheme=endpoint.scheme or "https")
 
@@ -80,6 +92,16 @@ def upload_url(key: str, expires: int = 15 * 60) -> str:
 
 def download_url(key: str, expires: int = 5 * 60) -> str:
     return _url("GET", key, expires)
+
+
+def public_upload_url(key: str, expires: int = 15 * 60) -> str:
+    """Where staff PUT a website or app image."""
+    return _url("PUT", key, expires, public=True)
+
+
+def public_url(key: str) -> str:
+    """Where everyone sees an image in the public bucket."""
+    return f"{settings.R2_PUBLIC_URL.rstrip('/')}/{key}"
 
 
 def request(method: str, url: str, timeout: float = 10) -> int:

@@ -232,7 +232,8 @@ def inbox(src, ctx: Run) -> None:
         if _new(ctx, "website_contactsubmission", row):
             _inbox_row(ctx, "website_contactsubmission", row, RequestKind.CONTACT,
                        RequestStatus.REVIEWED if row.get("is_read") else RequestStatus.NEW,
-                       message=(row.get("message") or "").strip(), details={"subject": clean.text(row.get("subject"))})
+                       message=(row.get("message") or "").strip(),
+                       details={"subject": clean.text(row.get("subject")), "site": "FOUNDATION"})
     for row in src.table("website_volunteerapplication"):
         if _new(ctx, "website_volunteerapplication", row):
             _inbox_row(ctx, "website_volunteerapplication", row, RequestKind.VOLUNTEER,

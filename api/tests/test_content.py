@@ -167,3 +167,38 @@ def test_site_blocks(client):
     r = client.get(f"{URL}/site-blocks", {"site": "FOUNDATION", "kind": "TESTIMONIAL"})
     assert [b["title"] for b in r.json()] == ["Abena"]
     assert client.get(f"{URL}/site-blocks", {"site": "NOWHERE"}).status_code == 422
+
+
+def test_a_campaign_shows_its_gallery_and_donors(client):
+    from apps.content.models import CampaignImage
+    from apps.media.models import MediaAsset
+
+    water = Campaign.objects.create(slug="water", title="Clean water", status="ACTIVE")
+    for n in (2, 1):
+        asset = MediaAsset.objects.create(kind="IMAGE", provider="R2", storage_key=f"campaigns/{n}.jpg",
+                                          thumbnail=f"https://img.example/{n}.jpg")
+        CampaignImage.objects.create(campaign=water, image=asset, position=n)
+    body = client.get("/v1/campaigns/water").json()
+    assert body["gallery"] == ["https://img.example/1.jpg", "https://img.example/2.jpg"]
+    assert body["donor_count"] == 0
+
+
+def test_gallery_videos(client):
+    SiteBlock.objects.create(site="FOUNDATION", kind="GALLERY_VIDEO", title="Retreat", status="PUBLISHED",
+                             link_url="https://youtu.be/abc", occurred_on="2025-08-01")
+    (b,) = client.get(f"{URL}/site-blocks", {"site": "FOUNDATION", "kind": "GALLERY_VIDEO"}).json()
+    assert (b["link_url"], b["occurred_on"], b["image"]) == ("https://youtu.be/abc", "2025-08-01", None)
+
+
+def test_centres_are_public_with_their_leader_and_members(client):
+    from apps.community.models import Centre, CentreAffiliation
+    from apps.people.models import Person
+
+    accra = Centre.objects.create(name="Accra", slug="accra", city="Accra", leader_name="Kofi", leader_title="Director",
+                                  whatsapp_link="https://chat.whatsapp.com/private")
+    Centre.objects.create(name="Closed", slug="closed", is_active=False)
+    CentreAffiliation.objects.create(person=Person.objects.create(given_name="Ama"), centre=accra, is_primary=True)
+    (c,) = client.get("/v1/centres").json()
+    assert (c["slug"], c["member_count"], c["leader"]["title"]) == ("accra", 1, "Director")
+    assert "whatsapp" not in str(c)
+    assert client.get("/v1/centres/closed").status_code == 404

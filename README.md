@@ -142,7 +142,8 @@ it is limited to. Roles and their permissions: design doc, section 5.3.
 
 | Area | Endpoints |
 |---|---|
-| Caller, form choices, overview | `GET /me`, `GET /lookups`, `GET /overview` (counts the caller's role can act on) |
+| Caller, form choices, overview | `GET /me`, `GET /lookups`, `GET /overview` (counts the caller's role can act on), `GET /insights/inner-space` (students, money, learning, course health; each part only for roles allowed to see it) |
+| Images | `POST /uploads` (`folder`, `filename`, `content_type`, `size_bytes`): PUT the image to `upload_url`, then record it with `POST /media` (`provider: R2`, `storage_key` = `key`, `thumbnail` = `url`) |
 | People | `GET/POST /people` (search `q` by name, phone or email; `centre_id`, `program`, `has_account`), `GET/PATCH /people/{id}` |
 | Contact details | `POST /people/{id}/contact-points`, `PATCH/DELETE /people/{id}/contact-points/{point_id}` |
 | Care record | `PUT /people/{id}/care-record` |
@@ -157,7 +158,7 @@ it is limited to. Roles and their permissions: design doc, section 5.3.
 | Staff accounts | `POST /accounts` (starting password; they must choose their own first), `POST /accounts/{id}/password`, `/deactivate`, `/activate`, `/sign-out`, `PUT /accounts/{id}/email`. Not for your own account or an Admin's. Until the password is changed, everything but `GET /me` answers `403` with `code: password_change_required` |
 | Bulk SMS | `POST /sms/preview`, `POST /sms/broadcasts` (with a fresh `client_token`), `GET /sms/broadcasts`, `GET /sms/broadcasts/{id}`, `GET …/recipients?status=`, `POST …/cancel`, `POST …/retry`. Admin and Administrator only. Sent by `manage.py sms_worker` |
 | Payments | `GET /orders` (`status`, `purpose`, `provider`, `recipient`, `currency`, `campaign_id`, `person_id`, `paid_from`, `paid_to`, `q`), `GET /orders/{id}` (transactions, refunds, donor), `POST /orders/{id}/check`, `POST /payments` (cash, MoMo, bank), `POST /transactions/{id}/refunds`, `GET /webhook-events?failed=true`; prices at `/prices` |
-| Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`, `volunteer-opportunities`, `teaching-topics`, `resources` (every role may read resources); `GET /events/{id}/rsvps` |
+| Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`, `volunteer-opportunities`, `teaching-topics`, `resources` (every role may read resources), `campaign-images`; `GET /events/{id}/rsvps` |
 
 Lists take `page` and `size` (max 200) and return `items` and `total`. Foreign
 keys are sent and returned as `…_id`. Validation problems return `422` with
@@ -172,11 +173,12 @@ per address and answers `429` when it is used too often.
 | Form | Endpoint |
 |---|---|
 | Ask for a consultation | `POST /consultations` (a repeat while the first waits answers `200` with `received: false`) |
-| Message the Foundation | `POST /messages` |
+| Contact form | `POST /messages` (`site`: FOUNDATION or DR_JAN; emailed to that site's team) |
 | Volunteer | `GET /volunteer-opportunities`, `POST /volunteer-applications` |
 | Join a centre | `POST /centre-requests` (`centre` is its slug) |
 | Join the Foundation | `POST /foundation-registrations` (signed in: joins at once) |
-| Newsletter | `POST /subscriptions`, `POST /subscriptions/unsubscribe` (token from the letter) |
+| Newsletter, Inner Space letters | `POST /subscriptions` (`list`: FOUNDATION_NEWS, or INNER_SPACE_LEADS, which sends the first letter once), `POST /subscriptions/unsubscribe` (token from the letter) |
+| Centres | `GET /centres`, `GET /centres/{slug}` |
 | Ask for a higher level (signed in) | `POST /learning/access-requests` (`course` slug), `GET /learning/access-requests` |
 
 ## Layout

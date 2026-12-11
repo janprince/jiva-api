@@ -12,6 +12,7 @@ anyone else.
 
 import logging
 
+from django.conf import settings
 from django.core import signing
 from django.db import transaction
 from django.utils import timezone
@@ -26,7 +27,7 @@ from apps.messaging import sms
 from apps.people.models import ContactPoint, Person
 
 from .consultations import main_phone
-from .models import Request, RequestKind, RequestStatus, Subscription
+from .models import Request, RequestKind, RequestStatus, Subscription, SubscriptionList
 
 log = logging.getLogger(__name__)
 
@@ -163,19 +164,54 @@ def welcome_to_centre(person: Person, centre, name: str, email: str) -> None:
         log.exception("The centre welcome could not be sent")
 
 
+def notify_team(req: Request) -> None:
+    """Email a contact-form message to the team of the site it came from.
+    Best effort: the message is already in the inbox."""
+    to = settings.INBOX_NOTIFY.get(req.details.get("site", ""), "")
+    if not to:
+        return
+    try:
+        mail.send_templated("office/email/new_message", to, {
+            "sender": req.name, "email": req.email, "subject": req.details.get("subject", ""),
+            "message": req.message, "site": req.details.get("site", "")}, reply_to=[req.email])
+    except Exception:
+        log.exception("The message notification could not be sent")
+
+
 # --- Newsletter ----------------------------------------------------------------------------
 
 _SALT = "subscription.unsubscribe"
 
 
 def subscribe(email: str, list_: str, *, source: str = "", person: Person | None = None) -> Subscription:
-    """Subscribe (or subscribe again). Idempotent."""
+    """Subscribe (or subscribe again). Idempotent. A first sign-up to the Inner
+    Space letters gets the first letter; signing up again does not."""
     sub, created = Subscription.objects.get_or_create(
         list=list_, email=email, defaults={"consented_at": timezone.now(), "source": source[:50], "person": person})
     if not created and sub.unsubscribed_at:
         sub.unsubscribed_at, sub.consented_at = None, timezone.now()
         sub.save(update_fields=["unsubscribed_at", "consented_at", "updated_at"])
+    if created and list_ == SubscriptionList.INNER_SPACE_LEADS:
+        transaction.on_commit(lambda: first_letter(sub))
     return sub
+
+
+def unsubscribe_link(sub: Subscription) -> str:
+    return f"{settings.UNSUBSCRIBE_URL}{unsubscribe_token(sub)}"
+
+
+def first_letter(sub: Subscription) -> None:
+    """Best effort: a letter that fails to send is logged, the sign-up stands."""
+    link = unsubscribe_link(sub)
+    try:
+        mail.send_templated("office/email/first_letter", sub.email, {
+            "inner_space_url": f"{settings.DR_JAN_SITE_URL}/inner-space", "unsubscribe_url": link},
+            from_email=settings.DR_JAN_FROM_EMAIL or None,
+            headers={"List-Unsubscribe": f"<{link}>"})
+    except Exception:
+        log.exception("The first letter could not be sent")
+        return
+    Subscription.objects.filter(pk=sub.pk).update(sequence_step=1)
 
 
 def unsubscribe_token(sub: Subscription) -> str:

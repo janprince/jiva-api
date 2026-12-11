@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from ninja import NinjaAPI
 
 from .auth import router as auth_router
+from .centres import router as centres_router
 from .content import campaigns_router, events_router
 from .forms import router as forms_router
 from .content import router as content_router
@@ -37,6 +38,7 @@ api.add_router("/learning", learning_router)
 api.add_router("/content", content_router)
 api.add_router("/events", events_router)
 api.add_router("/campaigns", campaigns_router)
+api.add_router("/centres", centres_router)
 api.add_router("/payments", payments_router)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)

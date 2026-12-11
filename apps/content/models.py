@@ -309,6 +309,7 @@ class SiteBlockKind(models.TextChoices):
     TEAM_MEMBER = "TEAM_MEMBER", "Team member"
     IMPACT_STAT = "IMPACT_STAT", "Impact figure"
     GALLERY_IMAGE = "GALLERY_IMAGE", "Gallery image"
+    GALLERY_VIDEO = "GALLERY_VIDEO", "Gallery video"
 
 
 class SiteBlock(Model):
@@ -324,6 +325,8 @@ class SiteBlock(Model):
     subtitle = models.CharField(max_length=255, blank=True, help_text="Role, place or label.")
     body = models.TextField(blank=True)
     image = models.ForeignKey(MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    link_url = models.URLField(max_length=500, blank=True, help_text="A gallery video's YouTube or Vimeo address.")
+    occurred_on = models.DateField(null=True, blank=True, help_text="When a gallery photo or video was taken.")
     position = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
 
@@ -370,3 +373,16 @@ class TeachingTopic(Model):
             one_of("format", TeachingFormat, table="teaching_topic"),
             one_of("status", TeachingTopicStatus, table="teaching_topic"),
         ]
+
+
+class CampaignImage(Model):
+    """A campaign's photo gallery, in order."""
+
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="images")
+    image = models.ForeignKey(MediaAsset, on_delete=models.CASCADE, related_name="+")
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "campaign_image"
+        ordering = ["position", "created_at"]
+        constraints = [models.UniqueConstraint(fields=["campaign", "image"], name="campaign_image_once")]

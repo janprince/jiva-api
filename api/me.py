@@ -3,7 +3,8 @@
 from datetime import datetime
 from uuid import UUID
 
-from ninja import Router, Schema
+from django.utils import timezone
+from ninja import Field, Router, Schema, Status
 
 from apps.memberships import services as memberships
 from apps.memberships.models import Membership
@@ -40,6 +41,7 @@ class MeOut(Schema):
     account_id: UUID
     has_password: bool
     must_change_password: bool
+    onboarded: bool = Field(..., description="Whether they finished the welcome tour (POST /v1/me/onboarding).")
     person: PersonOut
     contact_points: list[ContactPointOut]
     memberships: list[MembershipOut]
@@ -65,6 +67,7 @@ def me(request):
         account_id=account.id,
         has_password=account.has_usable_password(),
         must_change_password=account.must_change_password,
+        onboarded=account.onboarded_at is not None,
         person=PersonOut(
             id=person.id, name=person.name, given_name=person.given_name,
             family_name=person.family_name, country=person.country,
@@ -79,6 +82,12 @@ def me(request):
         memberships=[_membership_out(m) for m in person.memberships.select_related("program").order_by("program__code")],
         roles=sorted({a.role.code for a in account.role_assignments.select_related("role")}),
     )
+
+
+@router.post("/onboarding", response={204: None}, summary="Mark the welcome tour finished")
+def finish_onboarding(request):
+    type(request.user).objects.filter(pk=request.user.pk, onboarded_at__isnull=True).update(onboarded_at=timezone.now())
+    return Status(204, None)
 
 
 @router.post("/memberships/foundation", response=MembershipOut, summary="Join the foundation")

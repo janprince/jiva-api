@@ -42,6 +42,7 @@ def _never_reach_file_storage(monkeypatch, settings):
     settings.R2_ENDPOINT = "https://account.r2.cloudflarestorage.com"
     settings.R2_ACCESS_KEY_ID, settings.R2_SECRET_ACCESS_KEY = "test-key-id", "test-secret"
     settings.R2_PRIVATE_BUCKET = "jiva-private"
+    settings.R2_PUBLIC_BUCKET, settings.R2_PUBLIC_URL = "jiva-images", "https://images.example.org"
     calls = []
 
     def fake(method, url, timeout=10):

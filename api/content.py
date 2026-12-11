@@ -8,7 +8,7 @@ items. Locked items are listed without their body or playable ids (see
 apps/content/services.py).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -116,6 +116,8 @@ class SiteBlockOut(Schema):
     subtitle: str
     body: str
     image: str | None
+    link_url: str | None = Field(None, description="A gallery video's address.")
+    occurred_on: date | None = Field(None, description="When a gallery photo or video was taken.")
     position: int
 
 
@@ -167,10 +169,12 @@ class CampaignOut(Schema):
     status: str
     raised_minor: int = Field(..., description="Confirmed gifts in the campaign's currency, less refunds.")
     gift_count: int
+    donor_count: int = Field(..., description="Each donor once.")
 
 
 class CampaignDetailOut(CampaignOut):
     body: str
+    gallery: list[str] = Field(..., description="Image addresses, in order.")
 
 
 # --- Builders --------------------------------------------------------------------
@@ -211,9 +215,9 @@ def _event_out(event: Event, my_rsvp: str | None, **extra) -> dict:
 
 
 def _campaign_out(c: Campaign, totals: dict, **extra) -> dict:
-    raised, gifts = totals.get(c.id, (0, 0))
+    raised, gifts, donors = totals.get(c.id, (0, 0, 0))
     return dict(
-        raised_minor=raised, gift_count=gifts,
+        raised_minor=raised, gift_count=gifts, donor_count=donors,
         slug=c.slug, title=c.title, summary=c.summary, cover_image=_image(c.cover), type=c.type,
         goal_amount_minor=c.goal_amount_minor, currency=c.currency, impact_statement=c.impact_statement,
         status=c.status, **extra,
@@ -341,7 +345,8 @@ def list_site_blocks(request, site: SiteBlock.Site, kind: SiteBlock.Kind | None 
     if kind:
         qs = qs.filter(kind=kind)
     return [
-        SiteBlockOut(kind=b.kind, title=b.title, subtitle=b.subtitle, body=b.body, image=_image(b.image), position=b.position)
+        SiteBlockOut(kind=b.kind, title=b.title, subtitle=b.subtitle, body=b.body, image=_image(b.image),
+                     link_url=b.link_url or None, occurred_on=b.occurred_on, position=b.position)
         for b in qs
     ]
 
@@ -391,4 +396,5 @@ def list_campaigns(request):
 @campaigns_router.get("/{slug}", response=CampaignDetailOut, summary="A campaign")
 def get_campaign(request, slug: str):
     campaign = get_object_or_404(services.visible_campaigns(), slug=slug)
-    return _campaign_out(campaign, payments.campaign_totals([campaign]), body=campaign.body)
+    gallery = [i.image.thumbnail for i in campaign.images.select_related("image") if i.image.thumbnail]
+    return _campaign_out(campaign, payments.campaign_totals([campaign]), body=campaign.body, gallery=gallery)

@@ -33,6 +33,7 @@ class Account(Model, AbstractBaseUser):
     # When the welcome email went out. Set for imported, staff-made and
     # checkout-made accounts too, so they never get one.
     welcomed_at = models.DateTimeField(null=True, blank=True)
+    onboarded_at = models.DateTimeField(null=True, blank=True, help_text="When they finished the website's welcome tour.")
 
     # Accounts have no username or email column; sign-in identifiers are contact
     # points. Django still needs a unique field here.

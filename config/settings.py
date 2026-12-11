@@ -236,6 +236,9 @@ R2_ENDPOINT = env("R2_ENDPOINT", default="")  # https://<account id>.r2.cloudfla
 R2_ACCESS_KEY_ID = env("R2_ACCESS_KEY_ID", default="")
 R2_SECRET_ACCESS_KEY = env("R2_SECRET_ACCESS_KEY", default="")
 R2_PRIVATE_BUCKET = env("R2_PRIVATE_BUCKET", default="")
+# Website and app images: uploaded by staff through signed links, served publicly.
+R2_PUBLIC_BUCKET = env("R2_PUBLIC_BUCKET", default="")
+R2_PUBLIC_URL = env("R2_PUBLIC_URL", default="")  # e.g. https://images.example.org
 
 # --- Payments (apps/payments) ------------------------------------------------------
 # Paystack takes cedis, Stripe takes dollars. A provider without keys is simply
@@ -269,6 +272,16 @@ DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Jan Cosmic Foundation <n
 # Signs every email.
 SITE_NAME = env("SITE_NAME", default="Jan Cosmic Foundation")
 # The website page that spends a one-time sign-in link; the token is appended.
+# drbaffourjan.com: its letters' sender and links. UNSUBSCRIBE_URL is a
+# website page that posts the `token` it is given to /v1/subscriptions/unsubscribe.
+DR_JAN_SITE_URL = env("DR_JAN_SITE_URL", default="https://drbaffourjan.com").rstrip("/")
+DR_JAN_FROM_EMAIL = env("DR_JAN_FROM_EMAIL", default="")
+UNSUBSCRIBE_URL = env("UNSUBSCRIBE_URL", default="https://drbaffourjan.com/unsubscribe?token=")
+# Who is told when someone sends a message from each website's contact form.
+INBOX_NOTIFY = {
+    "FOUNDATION": env("INBOX_NOTIFY_FOUNDATION", default=""),
+    "DR_JAN": env("INBOX_NOTIFY_DR_JAN", default=""),
+}
 SIGN_IN_LINK_URL = env("SIGN_IN_LINK_URL", default="http://localhost:3000/auth/link?token=")
 
 # Rate limits for sign-in codes and logins use the cache, so production needs a

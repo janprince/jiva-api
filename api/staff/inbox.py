@@ -66,6 +66,7 @@ class Filters(Schema):
     kind: str | None = Field(None, description=", ".join(RequestKind.values))
     status: str | None = Field(None, description=", ".join(RequestStatus.values))
     centre_id: UUID | None = None
+    site: str | None = Field(None, description="FOUNDATION or DR_JAN (contact messages).")
     q: str | None = Field(None, max_length=100, description="Name, email or phone.")
 
 
@@ -73,9 +74,11 @@ class Filters(Schema):
 def list_inbox(request, filters: Query[Filters], page: Query[PageIn]):
     require(request, Perm.INBOX)
     qs = _qs()
-    for field in ("kind", "status", "centre_id"):
+    for field in ("kind", "status", "centre_id"):  # site is filtered below
         if (value := getattr(filters, field)) is not None:
             qs = qs.filter(**{field: value})
+    if filters.site:
+        qs = qs.filter(details__site=filters.site)
     if filters.q:
         q = filters.q.strip()
         qs = qs.filter(Q(name__icontains=q) | Q(email__icontains=q.lower()) | Q(phone__icontains=q))

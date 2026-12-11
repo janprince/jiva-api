@@ -1,0 +1,13 @@
+{% autoescape off %}Welcome.
+
+You have stepped into a quiet correspondence with Dr. Baffour Jan's work.
+
+Over the next two weeks you will receive six more letters from this address — short, unhurried, each pointing to one part of the path inward. Read them slowly. There is nothing to do with them but let them sit.
+
+If at any point you would like to walk this path with Dr. Jan directly — through twelve courses, monthly live sessions, and a community of fellow seekers — Inner Space is open to you:
+{{ inner_space_url }}
+
+Until the next letter,
+— Inner Space
+
+To stop these letters: {{ unsubscribe_url }}{% endautoescape %}

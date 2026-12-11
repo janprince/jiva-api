@@ -27,7 +27,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import CharField, Count, Q, Sum, Value
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf
 from django.utils import timezone
 
 from apps.content.models import Campaign
@@ -472,21 +473,25 @@ def record_refund(txn: Transaction, *, amount_minor: int, reason: str, staff: Ac
 
 
 def campaign_totals(campaigns) -> dict:
-    """{campaign id: (raised_minor, gift_count)}: money confirmed in the
-    campaign's own currency, less refunds."""
+    """{campaign id: (raised_minor, gift_count, donor_count)}: money confirmed
+    in the campaign's own currency, less refunds. Donors are counted once
+    each: by person, else by the donor's email, else by gift."""
     by_id = {c.id: c for c in campaigns}
     if not by_id:
         return {}
     in_currency = Q()
     for c in by_id.values():
         in_currency |= Q(order__campaign_id=c.id, currency=c.currency)
+    donor = Coalesce(Cast("order__person_id", CharField()), NullIf(Lower("order__donation_detail__donor_email"), Value("")),
+                     NullIf(Lower("order__email"), Value("")), Cast("order_id", CharField()))
     rows = (Transaction.objects.filter(in_currency).values("order__campaign_id")
-            .annotate(total=Sum("amount_minor"), gifts=Count("order_id", distinct=True)))
+            .annotate(total=Sum("amount_minor"), gifts=Count("order_id", distinct=True), donors=Count(donor, distinct=True)))
     refunds = (Refund.objects.filter(status=Refund.Status.DONE)
                .filter(Q(transaction__in=Transaction.objects.filter(in_currency)))
                .values("transaction__order__campaign_id").annotate(total=Sum("amount_minor")))
     refunded = {r["transaction__order__campaign_id"]: r["total"] for r in refunds}
-    return {r["order__campaign_id"]: (r["total"] - refunded.get(r["order__campaign_id"], 0), r["gifts"]) for r in rows}
+    return {r["order__campaign_id"]: (r["total"] - refunded.get(r["order__campaign_id"], 0), r["gifts"], r["donors"])
+            for r in rows}
 
 
 # --- Import from the old systems (apps/legacy) ------------------------------------------

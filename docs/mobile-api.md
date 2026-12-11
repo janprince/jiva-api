@@ -536,6 +536,7 @@ curl -X GET "$API/v1/me" \
   "account_id": "01a25ce2-5f7a-750e-945f-bb3aff172cd5",
   "has_password": true,
   "must_change_password": false,
+  "onboarded": false,
   "person": {
     "id": "01a25ce2-5f7a-750e-945f-bb3b3f157259",
     "name": "Ama Mensah",

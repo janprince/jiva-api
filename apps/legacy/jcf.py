@@ -13,7 +13,7 @@ site_blocks carries, and the portal's own audit trail of Inner Space changes
 from django.utils import timezone
 
 from apps.community.models import Centre, CentreAffiliation
-from apps.content.models import Campaign, Channel, ContentItem, ContentMedia, ContentTag, Event, SiteBlock, Tag
+from apps.content.models import Campaign, CampaignImage, Channel, ContentItem, ContentMedia, ContentTag, Event, SiteBlock, Tag
 from apps.identity import contacts
 from apps.identity.models import Account
 from apps.media.models import MediaAsset
@@ -41,7 +41,7 @@ DONATION_STATUSES = {"completed": Order.Status.PAID, "pending": Order.Status.PEN
 
 def run(src, ctx: Run, *, media_url: str) -> None:
     images = Images(ctx, media_url)
-    centres(src, ctx)
+    centres(src, ctx, images)
     people(src, ctx)
     staff(src, ctx)
     articles(src, ctx, images)
@@ -82,7 +82,7 @@ class Images:
 # --- Centres and people -----------------------------------------------------------------
 
 
-def centres(src, ctx: Run) -> None:
+def centres(src, ctx: Run, images: Images) -> None:
     for c in src.table("centres_centre"):
         if ctx.target_id("centres_centre", c["id"]):
             continue
@@ -90,7 +90,9 @@ def centres(src, ctx: Run) -> None:
         centre = Centre.objects.create(
             name=clean.text(c["name"]), slug=c["slug"], country=code, address=clean.text(c.get("address")),
             city=clean.text(c.get("location"))[:255], whatsapp_link=clean.text(c.get("whatsapp_link"))[:500],
-            telegram_link=clean.text(c.get("telegram_link"))[:500],
+            telegram_link=clean.text(c.get("telegram_link"))[:500], image=images(c.get("image"), c["name"]),
+            leader_name=clean.text(c.get("leader_name"))[:255], leader_title=clean.text(c.get("leader_title"))[:255],
+            leader_image=images(c.get("leader_avatar"), clean.text(c.get("leader_name"))),
             description=clean.text(c.get("description")), contact_email=clean.email(c.get("contact_email")) or "",
             latitude=c.get("latitude"), longitude=c.get("longitude"), is_active=c.get("is_active", True),
             legacy_id=f"jcf:{c['id']}",
@@ -99,8 +101,8 @@ def centres(src, ctx: Run) -> None:
         ctx.remember("centres_centre", c["id"], centre)
         ctx.count("centre")
         if clean.text(c.get("leader_name")):
-            ctx.issue("centre leader", f"{centre.name}: leader '{clean.text(c['leader_name'])}' is a name only in the "
-                      "old portal; add them as the centre's leader once their person record is found.",
+            ctx.issue("centre leader", f"{centre.name}: '{clean.text(c['leader_name'])}' is shown as its leader on the "
+                      "website; give them the Centre Leader role in the portal once their person record is found.",
                       record=f"centres_centre:{c['id']}")
 
 
@@ -295,6 +297,11 @@ def campaigns(src, ctx: Run, images: Images) -> None:
         _stamp(campaign, c.get("created_at"))
         ctx.remember("causes_cause", c["id"], campaign)
         ctx.count("campaign")
+        for position, path in enumerate(c.get("gallery") or []):
+            image = images(path, campaign.title)
+            if image:
+                CampaignImage.objects.get_or_create(campaign=campaign, image=image, defaults={"position": position})
+                ctx.count("campaign_image")
 
 
 def donations(src, ctx: Run) -> None:
@@ -370,12 +377,16 @@ def site_blocks(src, ctx: Run, images: Images) -> None:
         block("website_impactstat", s, kind=Kind.IMPACT_STAT, title=figure, subtitle=clean.text(s["label"])[:255],
               position=s.get("order") or 0, status=Status.PUBLISHED)
     for g in src.table("website_galleryitem"):
+        if ctx.target_id("website_galleryitem", g["id"]):
+            continue
         image = images(g.get("image") or g.get("thumbnail"), g["title"])
-        if image is None:
-            ctx.issue("gallery", f"Gallery item '{clean.text(g['title'])}' has no image; not imported.",
+        video = clean.text(g.get("video_url")) if clean.text(g.get("type")).lower() == "video" else ""
+        if image is None and not video:
+            ctx.issue("gallery", f"Gallery item '{clean.text(g['title'])}' has no image or video; not imported.",
                       record=f"website_galleryitem:{g['id']}")
             continue
-        block("website_galleryitem", g, kind=Kind.GALLERY_IMAGE, title=clean.text(g["title"])[:255],
-              subtitle=clean.text(g.get("category"))[:255], body=clean.text(g.get("description")), image=image,
+        block("website_galleryitem", g, kind=Kind.GALLERY_VIDEO if video else Kind.GALLERY_IMAGE,
+              title=clean.text(g["title"])[:255], subtitle=clean.text(g.get("category"))[:255],
+              body=clean.text(g.get("description")), image=image, link_url=video[:500], occurred_on=g.get("date"),
               position=0, status=Status.PUBLISHED if g.get("is_published") else Status.DRAFT)
 

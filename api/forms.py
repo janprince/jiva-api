@@ -5,10 +5,12 @@ from datetime import date
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from ninja import Field, Router, Schema, Status
 from ninja.errors import HttpError
 
 from apps.community.models import Centre
+from apps.content.models import Site
 from apps.core import ratelimit
 from apps.memberships import services as memberships
 from apps.office import consultations, inbox
@@ -111,16 +113,20 @@ def _new_request(request, kind: str, **fields) -> Request:
 class MessageIn(Schema):
     name: str = Field(..., min_length=2, max_length=255)
     email: str = Field(..., max_length=254)
-    subject: str = Field(..., min_length=1, max_length=255)
-    message: str = Field(..., min_length=1, max_length=10000)
+    subject: str = Field("", max_length=255)
+    message: str = Field(..., min_length=10, max_length=10000)
+    site: Site = Field(Site.FOUNDATION, description="Which website's contact form it came from.")
 
 
-@router.post("/messages", response={201: SentOut}, auth=optional_bearer_auth, summary="Send the Foundation a message")
+@router.post("/messages", response={201: SentOut}, auth=optional_bearer_auth, summary="Send a message")
 def send_message(request, body: MessageIn):
+    """Kept in the staff inbox, and emailed to that website's team (with the
+    sender as the reply-to address)."""
     limited(request, "message")
     req = _new_request(request, RequestKind.CONTACT, name=" ".join(body.name.split()),
                        email=_email_or_422(body.email), message=body.message.strip(),
-                       details={"subject": body.subject.strip()})
+                       details={"subject": body.subject.strip(), "site": body.site})
+    transaction.on_commit(lambda: inbox.notify_team(req))
     return Status(201, SentOut(id=str(req.id), status=req.status))
 
 

@@ -9,7 +9,9 @@ from .base import staff_auth
 from .overview import router as overview_router
 from .consultations import router as consultations_router
 from .inbox import router as inbox_router
+from .insights import router as insights_router
 from .service import router as service_router
+from .uploads import router as uploads_router
 from .messaging import router as messaging_router
 from .office import router as office_router
 from .payments import router as payments_router
@@ -30,3 +32,5 @@ router.add_router("", inbox_router)
 router.add_router("", service_router)
 router.add_router("", access_requests_router)
 router.add_router("", overview_router)
+router.add_router("", uploads_router)
+router.add_router("", insights_router)

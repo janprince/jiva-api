@@ -52,6 +52,7 @@ def run(src, ctx: Run, *, media_url: str) -> None:
     practices(src, ctx)
     progress(src, ctx)
     access_requests(src, ctx)
+    lead_subscribers(src, ctx)
 
 
 def _stamp(obj, created_at) -> None:
@@ -99,7 +100,8 @@ def students(src, ctx: Run) -> None:
                 display_name="" if (given or family) else clean.text(u.get("name"))[:255],
                 legacy_id=f"dbj:{u['id']}",
             )
-            account = Account(person=person, welcomed_at=timezone.now())
+            account = Account(person=person, welcomed_at=timezone.now(),
+                              onboarded_at=timezone.now() if u.get("has_completed_onboarding") else None)
             password = _password(u.get("password"))
             if password:
                 account.password = password
@@ -385,3 +387,27 @@ def access_requests(src, ctx: Run) -> None:
         _stamp(req, r.get("created_at"))
         ctx.remember("access_requests", r["id"], req)
         ctx.count(f"access_request ({req.status.lower()})")
+
+
+def lead_subscribers(src, ctx: Run) -> None:
+    """The Inner Space letters list. The first letter already went out to
+    them (sequence_step 1), so none is sent again."""
+    from apps.office.models import Subscription, SubscriptionList
+
+    for r in src.table("lead_subscribers"):
+        if ctx.target_id("lead_subscribers", r["id"]):
+            continue
+        address = clean.email(r.get("email"))
+        if not address:
+            ctx.issue("email unreadable", "A letters subscriber with an email that is not valid; skipped.",
+                      record=f"lead_subscribers:{r['id']}")
+            continue
+        sub, created = Subscription.objects.get_or_create(
+            list=SubscriptionList.INNER_SPACE_LEADS, email=address,
+            defaults=dict(source=clean.text(r.get("source"))[:50], consented_at=r.get("subscribed_at") or timezone.now(),
+                          unsubscribed_at=r.get("unsubscribed_at"), sequence_step=max(r.get("sequence_step") or 0, 1),
+                          legacy_id=f"dbj:{r['id']}"))
+        ctx.remember("lead_subscribers", r["id"], sub)
+        if created:
+            ctx.count("subscription (Inner Space letters)" if sub.unsubscribed_at is None
+                      else "subscription (Inner Space letters, unsubscribed)")

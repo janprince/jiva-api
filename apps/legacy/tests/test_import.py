@@ -39,7 +39,9 @@ def contact(id, name, phone, **extra):
 def jcf_tables():
     return {
         "centres_centre": [dict(id=1, name="Accra", slug="accra", address="Osu", country="Ghana", description="",
-                                leader_name="Kofi", contact_email="accra@example.org", latitude=None, longitude=None,
+                                leader_name="Kofi", leader_title="Centre Director", leader_avatar="centres/leaders/kofi.jpg",
+                                image="centres/accra.jpg", location="Accra", whatsapp_link="https://chat.whatsapp.com/x",
+                                contact_email="accra@example.org", latitude=None, longitude=None,
                                 is_active=True, created_at=T0)],
         "members_contact": [
             contact(10, " Kwame  Mensah ", "+233244000001", centre_id=1, father_name="Yaw", email="kwame@example.com"),
@@ -59,7 +61,7 @@ def jcf_tables():
                            published_date=T0, created_at=T0)],
         "blog_post_tags": [dict(post_id=1, tag_id=1)],
         "causes_cause": [dict(id=1, title="Water", slug="water", description="<p>Wells</p>", content="<p>Long</p>",
-                              image="", type="specific", goal_amount=Decimal("60000.00"), currency="GHS",
+                              image="", gallery=["causes/well-1.jpg", "causes/well-2.jpg"], type="specific", goal_amount=Decimal("60000.00"), currency="GHS",
                               impact_statement="", is_active=True, created_at=T0)],
         "causes_donation": [
             dict(id=1, cause_id=1, donor_name="Kojo", donor_email="kojo@example.com", amount=Decimal("250.50"),
@@ -76,7 +78,10 @@ def jcf_tables():
                                      is_published=True, order=1, created_at=T0)],
         "website_impactstat": [dict(id=1, label="Lives touched", value=5000, prefix="", suffix="+", order=1)],
         "website_galleryitem": [dict(id=1, title="No picture", description="", image="", thumbnail="",
-                                     category="events", is_published=True, created_at=T0)],
+                                     category="events", is_published=True, created_at=T0),
+                                dict(id=2, title="Retreat film", description="", image="", thumbnail="", type="video",
+                                     video_url="https://youtu.be/vid2", category="events", date=date(2025, 8, 1),
+                                     is_published=True, created_at=T0)],
         **office_tables(),
     }
 
@@ -136,11 +141,13 @@ def dbj_tables():
     pbkdf2 = make_password("student-pass")
     bcrypt_hash = bcrypt.hashpw(b"bcrypt-pass", bcrypt.gensalt(4)).decode()
     user = dict(email_verified=T0, phone=None, first_name=None, last_name=None, name=None, password=None,
+                has_completed_onboarding=False,
                 accessLevel="ADVANCED", role="STUDENT", created_at=T0)
     return {
         "users": [
             user | dict(id="u1", email="Kwame@Example.com", first_name="Kwame", password=pbkdf2, phone="+0244000001"),
-            user | dict(id="u2", email="yaa@example.com", first_name="Yaa", password=bcrypt_hash, accessLevel="BEGINNER"),
+            user | dict(id="u2", email="yaa@example.com", first_name="Yaa", password=bcrypt_hash, accessLevel="BEGINNER",
+                        has_completed_onboarding=True),
             user | dict(id="u3", email="google@example.com", name="Google Only", email_verified=None),
             user | dict(id="u4", email="office@jcf.example", first_name="Efua", role="ADMIN"),
         ],
@@ -172,6 +179,12 @@ def dbj_tables():
         "LessonPractice": [dict(lessonId="l1", practiceId="pr1", startsAtSec=30, order=0)],
         "LessonProgress": [dict(id="lp1", userId="u1", lessonId="l1", lastPositionSec=120, completed=True,
                                 updatedAt=T0)],
+        "lead_subscribers": [
+            dict(id="ls1", email="Seeker@Example.com", source="exit-intent", subscribed_at=T0, unsubscribed_at=None,
+                 sequence_step=0, last_sent_at=None),
+            dict(id="ls2", email="left@example.com", source=None, subscribed_at=T0, unsubscribed_at=T0,
+                 sequence_step=0, last_sent_at=None),
+        ],
         "access_requests": [
             dict(id="ar1", user_id="u2", requested_level="ADVANCED", current_level="BEGINNER", course_id="c1",
                  course_slug="path-to-truth", message="Please", status="PENDING", reviewed_at=None, reviewed_by=None,
@@ -252,7 +265,8 @@ def test_website_content_and_real_donations_only():
 
     event = Event.objects.get(slug="retreat")
     assert event.starts_at.isoformat() == "2026-08-01T09:00:00+00:00" and event.ends_at.day == 3
-    assert {(b.kind, b.title) for b in SiteBlock.objects.all()} == {("TESTIMONIAL", "Abena"), ("IMPACT_STAT", "5,000+")}
+    assert {(b.kind, b.title) for b in SiteBlock.objects.all()} == {
+        ("TESTIMONIAL", "Abena"), ("IMPACT_STAT", "5,000+"), ("GALLERY_VIDEO", "Retreat film")}
     assert "gallery" in kinds(jcf_run)
 
 
@@ -344,7 +358,7 @@ def test_the_office_records_come_across():
     by_kind = {r.kind: r for r in Request.objects.all()}
     assert by_kind["CONTACT"].status == "REVIEWED" and by_kind["VOLUNTEER"].phone == "+233244111222"
     assert by_kind["JOIN_CENTRE"].centre.slug == "accra" and by_kind["JOIN_FOUNDATION"].status == "REVIEWED"
-    assert {(s.email, s.unsubscribed_at is None) for s in Subscription.objects.all()} == {
+    assert {(s.email, s.unsubscribed_at is None) for s in Subscription.objects.filter(list="FOUNDATION_NEWS")} == {
         ("reader@example.com", True), ("gone@example.com", False)}
 
     member = ServiceMember.objects.get()
@@ -357,6 +371,30 @@ def test_the_office_records_come_across():
     assert DigitalResource.objects.get().audience == "STUDENTS"
     topic = TeachingTopic.objects.get()
     assert (topic.language, topic.status) == ("tw", "ARCHIVED")
+
+
+def test_website_presentation_comes_across():
+    from apps.community.models import Centre
+    from apps.content.models import Campaign, SiteBlock
+
+    import_both()
+    accra = Centre.objects.get(slug="accra")
+    assert (accra.city, accra.leader_name, accra.leader_title) == ("Accra", "Kofi", "Centre Director")
+    assert accra.image.thumbnail == "https://files.jcf.example/centres/accra.jpg" and accra.leader_image
+    water = Campaign.objects.get(slug="water")
+    assert [i.image.storage_key for i in water.images.all()] == ["causes/well-1.jpg", "causes/well-2.jpg"]
+    video = SiteBlock.objects.get(kind="GALLERY_VIDEO")
+    assert (video.link_url, str(video.occurred_on), video.image) == ("https://youtu.be/vid2", "2025-08-01", None)
+
+
+def test_letters_subscribers_and_onboarding_come_across(mailoutbox):
+    from apps.office.models import Subscription
+
+    import_both()
+    subs = {s.email: s for s in Subscription.objects.filter(list="INNER_SPACE_LEADS")}
+    assert subs["seeker@example.com"].sequence_step == 1 and subs["left@example.com"].unsubscribed_at
+    assert mailoutbox == []  # the first letter went out from the old site already
+    assert person("dbj:u2").account.onboarded_at and not person("dbj:u3").account.onboarded_at
 
 
 def test_level_up_requests_come_across():

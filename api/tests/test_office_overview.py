@@ -43,3 +43,16 @@ def test_the_overview_shows_only_what_the_role_can_act_on(client, staff):
     assert "received_30_days" not in sec and "drafts" not in sec
     media = client.get(f"{URL}/overview", **h(staff("MEDIA_OPERATIONS"))).json()
     assert "inbox_new" not in media and media["drafts"] == 0
+
+
+def test_inner_space_insights_show_each_role_its_part(client, staff):
+    from apps.learning.tests.factories import make_course
+
+    make_course("path", status="DRAFT")
+    admin = client.get(f"{URL}/insights/inner-space", **h(staff("ADMIN"))).json()
+    assert set(admin) == {"students", "revenue", "learning"}
+    assert len(admin["students"]["weekly_signups"]) == 12 and admin["students"]["accounts"] >= 1
+    assert admin["learning"]["draft_courses"] == 1 and admin["learning"]["courses_without_lessons"] == 1
+    media = client.get(f"{URL}/insights/inner-space", **h(staff("MEDIA_OPERATIONS"))).json()
+    assert set(media) == {"learning"}
+    assert client.get(f"{URL}/insights/inner-space", **h(staff("SECRETARY"))).json() == {}

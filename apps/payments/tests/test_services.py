@@ -274,4 +274,14 @@ def test_campaign_totals_count_its_currency_less_refunds(staff_account):
     second = give(5_000)
     give(2_000, "USD")  # another currency is not added to a cedi total
     services.record_refund(second.transactions.get(), amount_minor=1_000, reason="x", staff=staff_account)
-    assert services.campaign_totals([water]) == {water.id: (14_000, 2)}
+    assert services.campaign_totals([water])[water.id][:2] == (14_000, 2)
+
+
+def test_each_donor_is_counted_once(staff_account):
+    water = Campaign.objects.create(slug="wells", title="Wells", status="ACTIVE", currency="GHS")
+    ama, kofi = Person.objects.create(given_name="Ama"), Person.objects.create(given_name="Kofi")
+    give = lambda person=None: services.record_office_payment(  # noqa: E731
+        staff=staff_account, purpose="DONATION", provider="CASH", amount_minor=1_000, currency="GHS",
+        campaign=water, person=person)
+    give(ama), give(ama), give(kofi), give(), give()  # two gifts with no donor on record count separately
+    assert services.campaign_totals([water])[water.id] == (5_000, 5, 4)

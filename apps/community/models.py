@@ -14,7 +14,14 @@ class Centre(Model):
     description = models.TextField(blank=True)
     contact_email = models.EmailField(blank=True)
     contact_phone = models.CharField(max_length=20, blank=True)
-    # Sent to people whose request to join is accepted.
+    # Shown on the website. The leader shown there is presentation only; who
+    # leads in the portal is a CENTRE_LEADER role assignment.
+    image = models.ForeignKey("media.MediaAsset", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    leader_name = models.CharField(max_length=255, blank=True)
+    leader_title = models.CharField(max_length=255, blank=True, help_text="e.g. Centre Director")
+    leader_image = models.ForeignKey("media.MediaAsset", on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="+")
+    # Sent to people whose request to join is accepted, never shown publicly.
     whatsapp_link = models.URLField(max_length=500, blank=True)
     telegram_link = models.URLField(max_length=500, blank=True)
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
