@@ -4,13 +4,15 @@
 from datetime import datetime
 from uuid import UUID
 
+from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.shortcuts import get_object_or_404
 from ninja import Field, Query, Router, Schema
 from ninja.errors import HttpError
 
-from apps.memberships import access_requests as rules
+from apps.memberships import access_requests as rules, services
 from apps.memberships.access_requests import AccessRequestRefused
-from apps.memberships.models import AccessRequest
+from apps.memberships.models import AccessRequest, Membership
 from apps.staff import audit
 from apps.staff.permissions import Perm
 
@@ -19,13 +21,25 @@ from .base import PageIn, PageOut, paginate, require
 router = Router(tags=["staff: memberships"])
 
 
+class StudentRef(Schema):
+    id: UUID
+    name: str
+
+
+class RequestedCourseRef(Schema):
+    id: UUID
+    slug: str
+    title: str
+
+
 class AccessRequestOut(Schema):
     id: UUID
-    person: dict
+    person: StudentRef
     program: str
     requested_level: str
     current_level: str
-    course: dict | None
+    course: RequestedCourseRef | None
+    approval_refusal: str | None = None
     message: str
     status: str
     decided_by: str | None
@@ -35,7 +49,11 @@ class AccessRequestOut(Schema):
 
 
 def _out(r: AccessRequest) -> AccessRequestOut:
+    refusal = None
+    if r.status == AccessRequest.Status.PENDING:
+        refusal = rules.approval_refusal(r.requested_level, r.active_level)
     return AccessRequestOut(
+        approval_refusal=refusal,
         id=r.id, person={"id": r.person.id, "name": r.person.name}, program=r.program.code,
         requested_level=r.requested_level, current_level=r.current_level,
         course={"id": r.course.id, "slug": r.course.slug, "title": r.course.title} if r.course else None,
@@ -45,13 +63,17 @@ def _out(r: AccessRequest) -> AccessRequestOut:
 
 def _qs(request):
     people = request.staff.people(Perm.MEMBERSHIPS)
+    active = Membership.objects.filter(person_id=OuterRef("person_id"), program_id=OuterRef("program_id"))
+    active = services.current_memberships(active)
     return AccessRequest.objects.filter(person__in=people).select_related(
-        "person", "program", "course", "decided_by__person")
+        "person", "program", "course", "decided_by__person").annotate(
+            active_level=Subquery(active.values("level")[:1]))
 
 
 class Filters(Schema):
     status: str | None = Field("PENDING", description="PENDING (default), APPROVED or DECLINED; empty for all.")
     program: str | None = None
+    person_id: UUID | None = None
 
 
 @router.get("/access-requests", response=PageOut[AccessRequestOut], summary="Level-up requests")
@@ -63,7 +85,9 @@ def list_requests(request, filters: Query[Filters], page: Query[PageIn]):
         qs = qs.filter(status=filters.status)
     if filters.program:
         qs = qs.filter(program__code=filters.program)
-    qs = qs.order_by("created_at") if filters.status == "PENDING" else qs.order_by("-created_at")
+    if filters.person_id:
+        qs = qs.filter(person_id=filters.person_id)
+    qs = qs.order_by("created_at", "id") if filters.status == "PENDING" else qs.order_by("-created_at", "-id")
     return paginate(qs, page, _out)
 
 
@@ -71,9 +95,10 @@ class DecideIn(Schema):
     note: str = Field("", max_length=2000, description="Included in the email to the student.")
 
 
+@transaction.atomic
 def _decide(request, request_id: UUID, action: str, change) -> AccessRequestOut:
     require(request, Perm.MEMBERSHIPS)
-    req = get_object_or_404(_qs(request), id=request_id)
+    req = get_object_or_404(_qs(request).select_for_update(of=("self",)), id=request_id)
     before = audit.snapshot(req)
     try:
         req = change(req)

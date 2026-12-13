@@ -21,7 +21,7 @@ from apps.learning.models import Course
 from apps.people.models import ContactPoint, Person
 
 from . import services
-from .models import AccessRequest, AccessRequestStatus, Level, Program
+from .models import AccessRequest, AccessRequestStatus, Level, Membership, Program
 
 Status = AccessRequestStatus
 
@@ -59,17 +59,25 @@ def _decide(req: AccessRequest, status: str, staff: Account, note: str) -> Acces
     return req
 
 
+def approval_refusal(requested_level: str, active_level: str | None) -> str | None:
+    if active_level is None:
+        return "Their membership is no longer current. Renew or grant it first."
+    if Level.rank(requested_level) <= Level.rank(active_level):
+        return (f"They already have {Level(active_level).label}. Approving would not raise their level. "
+                "You can decline the request.")
+    return None
+
+
 @transaction.atomic
 def approve(req: AccessRequest, *, staff: Account, note: str = "") -> AccessRequest:
     req = AccessRequest.objects.select_for_update(of=("self",)).select_related("program", "person").get(pk=req.pk)
     if req.status != Status.PENDING:
         raise AccessRequestRefused("This request has already been decided.")
-    membership = services.current_membership(req.person, req.program.code)
-    if membership is None:
-        raise AccessRequestRefused("Their membership is no longer current; renew or grant it first.")
-    if Level.rank(req.requested_level) <= Level.rank(membership.level):
-        raise AccessRequestRefused(f"They already have {Level(membership.level).label}; approving would not raise "
-                                   "it. Decline the request, or change the level directly.")
+    # Lock through the level change so a concurrent grant or edit cannot make the check stale.
+    membership = Membership.objects.select_for_update().filter(person=req.person, program=req.program).first()
+    active_level = membership.level if membership and membership.is_current() else None
+    if refusal := approval_refusal(req.requested_level, active_level):
+        raise AccessRequestRefused(refusal)
     services.change_level(req.person, req.program.code, req.requested_level, actor=staff,
                           note=f"Access request approved{': ' + note.strip() if note.strip() else ''}")
     return _decide(req, Status.APPROVED, staff, note)

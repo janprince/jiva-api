@@ -6,6 +6,8 @@ from apps.identity.models import Account
 from apps.learning.tests.factories import make_course
 from apps.memberships import services as memberships
 from apps.memberships.models import AccessRequest, Level, Membership, Program
+from apps.people.models import Person
+from apps.staff.models import AuditLog
 
 from .test_signup_and_me import sign_up
 from .test_staff import URL as STAFF, h, staff  # noqa: F401  (fixture)
@@ -44,6 +46,8 @@ def test_ask_from_a_locked_course_then_staff_approve(client, staff, student, mai
         r = client.post(f"{STAFF}/access-requests/{queue['items'][0]['id']}/approve", {"note": "Welcome"},
                         **JSON, **h(admin))
     assert r.json()["status"] == "APPROVED" and r.json()["decided_by"] == "Esi"
+    entry = AuditLog.objects.get(action="access_request.approve", target_id=r.json()["id"])
+    assert entry.before["status"] == "PENDING" and entry.after["status"] == "APPROVED"
     assert level_of(person) == "ADVANCED"
     email = mailoutbox[-1]
     assert email.to == ["ama@example.com"] and "Advanced" in email.body and "Welcome" in email.body
@@ -58,6 +62,10 @@ def test_approving_never_lowers_a_level(client, staff, student):
     req = AccessRequest.objects.get()
     r = client.post(f"{STAFF}/access-requests/{req.id}/approve", {}, **JSON, **h(staff("ADMINISTRATOR")))
     assert r.status_code == 409 and level_of(person) == "ADVANCED"
+    row = client.get(f"{STAFF}/access-requests", **h(staff("ADMINISTRATOR"))).json()["items"][0]
+    assert row["current_level"] == "BEGINNER"
+    assert row["approval_refusal"] == r.json()["detail"]
+    assert not AuditLog.objects.filter(action="access_request.approve").exists()
 
 
 def test_decline_emails_the_note(client, staff, student, mailoutbox, django_capture_on_commit_callbacks):
@@ -81,3 +89,42 @@ def test_who_can_ask(client, student):
 
 def test_the_queue_needs_memberships_permission(client, staff):
     assert client.get(f"{STAFF}/access-requests", **h(staff("SECRETARY"))).status_code == 403
+
+
+def test_filter_request_history_by_student(client, staff, student):
+    person, auth = student
+    request = client.post(URL, {"level": "ADVANCED"}, **JSON, **auth).json()
+    other = Person.objects.create(given_name="Other")
+    AccessRequest.objects.create(person=other, program=Program.objects.get(code=Program.INNER_SPACE),
+                                 requested_level=Level.ADVANCED)
+    admin = h(staff("ADMINISTRATOR"))
+    assert client.post(f"{STAFF}/access-requests/{request['id']}/decline", {"note": "Try later"}, **JSON,
+                       **admin).status_code == 200
+    history = client.get(f"{STAFF}/access-requests", {"person_id": person.id, "status": ""}, **admin).json()
+    assert history["total"] == 1
+    [row] = history["items"]
+    assert row["id"] == request["id"] and row["decision_note"] == "Try later"
+    assert row["status"] == "DECLINED" and row["approval_refusal"] is None
+    assert AuditLog.objects.get(action="access_request.decline", target_id=request["id"]).after["status"] == "DECLINED"
+
+
+def test_approval_refused_after_membership_ends(client, staff, student):
+    person, auth = student
+    request = client.post(URL, {"level": "ADVANCED"}, **JSON, **auth).json()
+    Membership.objects.filter(person=person).update(status=Membership.Status.EXPIRED)
+    admin = h(staff("ADMINISTRATOR"))
+    [row] = client.get(f"{STAFF}/access-requests", **admin).json()["items"]
+    assert "no longer current" in row["approval_refusal"]
+    decision = client.post(f"{STAFF}/access-requests/{request['id']}/approve", {}, **JSON, **admin)
+    assert decision.status_code == 409
+    assert decision.json()["detail"] == row["approval_refusal"]
+
+
+def test_secretary_cannot_decide(client, staff, student):
+    _, auth = student
+    request = client.post(URL, {"level": "ADVANCED"}, **JSON, **auth).json()
+    secretary = h(staff("SECRETARY"))
+    for action in ("approve", "decline"):
+        assert client.post(f"{STAFF}/access-requests/{request['id']}/{action}", {}, **JSON,
+                           **secretary).status_code == 403
+    assert AccessRequest.objects.get(id=request["id"]).status == "PENDING"

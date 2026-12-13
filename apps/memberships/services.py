@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.identity.models import Account
@@ -53,9 +54,14 @@ def add_months(moment: datetime, months: int) -> datetime:
     return moment.replace(year=year, month=month, day=min(moment.day, calendar.monthrange(year, month)[1]))
 
 
+def current_memberships(qs):
+    """Filter memberships by the same status and expiry rules as is_current."""
+    return qs.filter(status=Status.ACTIVE).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
+
+
 def current_membership(person: Person, program_code: str) -> Membership | None:
-    m = Membership.objects.select_related("program").filter(person=person, program__code=program_code).first()
-    return m if m and m.is_current() else None
+    return current_memberships(Membership.objects.select_related("program").filter(
+        person=person, program__code=program_code)).first()
 
 
 @transaction.atomic
