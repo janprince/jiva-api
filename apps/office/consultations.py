@@ -160,6 +160,50 @@ def cancel(c: Consultation, *, staff: Account, note: str = "") -> Consultation:
     return c
 
 
+@transaction.atomic
+def reopen(c: Consultation, *, staff: Account) -> Consultation:
+    """Put a request closed without a booking back in the queue."""
+    Person.objects.select_for_update().filter(pk=c.person_id).first()  # as submit_request: one waiting each
+    c = Consultation.objects.select_for_update().get(pk=c.pk)
+    if c.status != Status.CANCELLED or c.requested_at is None or c.scheduled_for:
+        raise ConsultationRefused("Only a request that was closed without a date can be reopened.")
+    if Consultation.objects.filter(person=c.person_id, status=Status.REQUESTED).exists():
+        raise ConsultationRefused("This person already has another request waiting.")
+    c.status, c.handled_by = Status.REQUESTED, staff
+    c.save(update_fields=["status", "handled_by", "updated_at"])
+    return c
+
+
+def removable(c: Consultation) -> bool:
+    """Spam can be removed with the person it made, but only while nothing else
+    in any table points at that person (their own contact details and care
+    record came from the same form)."""
+    if c.status != Status.REQUESTED or not c.created_person:
+        return False
+    for rel in Person._meta.get_fields(include_hidden=True):
+        if not (rel.auto_created and not rel.concrete and (rel.one_to_many or rel.one_to_one)):
+            continue
+        if rel.related_model in (ContactPoint, CareRecord):
+            continue
+        others = rel.related_model._base_manager.filter(**{rel.field.name: c.person_id})
+        if rel.related_model is Consultation:
+            others = others.exclude(pk=c.pk)
+        if others.exists():
+            return False
+    return True
+
+
+@transaction.atomic
+def remove_spam(c: Consultation) -> None:
+    person = Person.objects.select_for_update().get(pk=c.person_id)
+    c = Consultation.objects.select_for_update().get(pk=c.pk)
+    if not removable(c):
+        raise ConsultationRefused("This can't be removed: the person was already on file, or has been used since. "
+                                  "Close the request instead.")
+    c.delete()
+    person.delete()
+
+
 # --- Texts ---------------------------------------------------------------------------
 
 

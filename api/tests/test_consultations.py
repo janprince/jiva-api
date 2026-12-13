@@ -6,8 +6,10 @@ import pytest
 from django.core.cache import cache
 from django.utils import timezone
 
+from apps.memberships import services as memberships
 from apps.office.models import Consultation
 from apps.people.models import ContactPoint, Person
+from apps.staff.models import AuditLog
 
 from .test_signup_and_me import sign_up
 from .test_staff import URL, h, staff  # noqa: F401  (fixture)
@@ -116,6 +118,65 @@ def test_closing_a_request_keeps_a_note(client, staff):
     r = client.post(f"{URL}/consultations/{c.id}/cancel", {"note": "Could not reach them"}, **JSON,
                     **h(staff("SECRETARY"))).json()
     assert r["status"] == "CANCELLED" and r["staff_note"] == "Could not reach them"
+
+
+def test_counts_and_order(client, staff):
+    secretary, today = staff("SECRETARY"), timezone.localdate()
+    ask(client)
+    person = Person.objects.create(given_name="Yaw")
+    for days, status in ((0, "SCHEDULED"), (5, "SCHEDULED"), (-2, "SCHEDULED"), (-9, "DONE"), (-3, "DONE")):
+        Consultation.objects.create(person=person, status=status, mode="ONSITE", scheduled_for=today + timedelta(days=days))
+    counts = client.get(f"{URL}/consultations/counts", **h(secretary)).json()
+    assert counts == {"requested": 1, "today": 1, "upcoming": 2, "overdue": 1, "done": 2, "cancelled": 0}
+    done = client.get(f"{URL}/consultations?status=DONE", **h(secretary)).json()["items"]
+    assert [c["scheduled_for"] for c in done] == [(today - timedelta(days=d)).isoformat() for d in (3, 9)]
+    assert client.get(f"{URL}/consultations/counts", **h(staff("MEDIA_OPERATIONS"))).status_code == 403
+
+
+def test_a_closed_request_can_be_reopened(client, staff):
+    ask(client)
+    c, secretary = Consultation.objects.get(), staff("SECRETARY")
+    url = f"{URL}/consultations/{c.id}"
+    assert client.post(f"{url}/reopen", **h(secretary)).status_code == 409  # still waiting
+    client.post(f"{url}/cancel", {}, **JSON, **h(secretary))
+    assert client.post(f"{url}/reopen", **h(secretary)).json()["status"] == "REQUESTED"
+    assert AuditLog.objects.filter(action="consultation.reopen", target_id=c.id).exists()
+
+    # Not while another request waits, and not a cancelled booking.
+    client.post(f"{url}/cancel", {}, **JSON, **h(secretary))
+    ask(client)
+    assert client.post(f"{url}/reopen", **h(secretary)).status_code == 409
+    booked = Consultation.objects.create(person=c.person, status="CANCELLED", mode="ONSITE", scheduled_for=date.today(),
+                                         requested_at=timezone.now())
+    assert client.post(f"{URL}/consultations/{booked.id}/reopen", **h(secretary)).status_code == 409
+
+
+def test_spam_goes_with_the_person_it_made(client, staff):
+    ask(client)
+    c, secretary = Consultation.objects.get(), staff("SECRETARY")
+    url = f"{URL}/consultations/{c.id}"
+    assert client.get(url, **h(secretary)).json()["removable"] is True
+    assert client.delete(url, **h(staff("MEDIA_OPERATIONS"))).status_code == 403
+    assert client.delete(url, **h(secretary)).status_code == 204
+    assert not Consultation.objects.exists() and not Person.objects.filter(pk=c.person_id).exists()
+    assert AuditLog.objects.filter(action="consultation.remove_spam", target_id=c.id).exists()
+
+
+def test_a_person_in_use_is_never_removed_as_spam(client, staff):
+    secretary = staff("SECRETARY")
+    known = Person.objects.create(display_name="Ama Mensah")
+    ContactPoint.objects.create(person=known, kind="PHONE", value="+233244123456", is_primary=True)
+    ask(client)
+    c = Consultation.objects.get()
+    assert client.delete(f"{URL}/consultations/{c.id}", **h(secretary)).status_code == 409  # already on file
+
+    ask(client, {**FORM, "full_name": "Kofi Boateng"})
+    c = Consultation.objects.get(created_person=True)
+    memberships.join_foundation(c.person)
+    assert client.get(f"{URL}/consultations/{c.id}", **h(secretary)).json()["removable"] is False
+    assert client.delete(f"{URL}/consultations/{c.id}", **h(secretary)).status_code == 409
+    assert Person.objects.filter(pk=c.person_id).exists()
+    assert not AuditLog.objects.filter(action="consultation.remove_spam").exists()
 
 
 def test_only_office_roles_see_consultations(client, staff):

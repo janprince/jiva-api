@@ -1,11 +1,14 @@
 """Consultations with Dr. Baffour Jan (Perm.CONSULTATIONS): requests from the
-booking form, booking a date (optionally texting it), marking done, closing."""
+booking form, booking a date (optionally texting it), marking done, closing,
+reopening, and removing spam."""
 
 from datetime import date, datetime
 from uuid import UUID
 
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from ninja import Field, Query, Router, Schema, Status
 from ninja.errors import HttpError
 
@@ -47,6 +50,10 @@ class ConsultationOut(Schema):
     created_at: datetime
 
 
+class DetailOut(ConsultationOut):
+    removable: bool = Field(..., description="Spam: can be deleted with the person the form made.")
+
+
 class ActionOut(ConsultationOut):
     sms_sent: bool | None = Field(None, description="Whether the date was texted, when a text was asked for.")
     sms_note: str | None = None
@@ -81,7 +88,8 @@ class Filters(Schema):
 
 @router.get("/consultations", response=PageOut[ConsultationOut], summary="Consultations and booking requests")
 def list_consultations(request, filters: Query[Filters], page: Query[PageIn]):
-    """Requests oldest first (they wait in turn); booked ones by date."""
+    """Requests oldest first (they wait in turn); booked ones by date, soonest
+    first; done and closed ones latest first."""
     require(request, Perm.CONSULTATIONS)
     qs = _qs()
     if filters.status:
@@ -96,13 +104,43 @@ def list_consultations(request, filters: Query[Filters], page: Query[PageIn]):
         q = filters.q.strip()
         qs = qs.filter(Q(person__display_name__icontains=q) | Q(person__given_name__icontains=q)
                        | Q(person__family_name__icontains=q))
-    order = ("requested_at", "created_at") if filters.status == "REQUESTED" else ("scheduled_for", "-created_at")
+    if filters.status == "REQUESTED":
+        order = ("requested_at", "created_at")
+    elif filters.status == "DONE":
+        order = ("-scheduled_for", "-created_at")
+    elif filters.status == "CANCELLED":
+        order = ("-updated_at",)
+    else:
+        order = ("scheduled_for", "-created_at")
     return paginate(qs.order_by(*order), page, lambda c: _out(c))
 
 
-@router.get("/consultations/{consultation_id}", response=ConsultationOut, summary="A consultation")
+class CountsOut(Schema):
+    requested: int = Field(..., description="Waiting for a date.")
+    today: int
+    upcoming: int = Field(..., description="Booked from today on (today's included).")
+    overdue: int = Field(..., description="Booked for a past date and not marked done.")
+    done: int
+    cancelled: int
+
+
+@router.get("/consultations/counts", response=CountsOut, summary="How many consultations are in each state")
+def consultation_counts(request):
+    require(request, Perm.CONSULTATIONS)
+    today, booked = timezone.localdate(), Q(status="SCHEDULED")
+    return Consultation.objects.aggregate(
+        requested=Count("id", filter=Q(status="REQUESTED")),
+        today=Count("id", filter=booked & Q(scheduled_for=today)),
+        upcoming=Count("id", filter=booked & Q(scheduled_for__gte=today)),
+        overdue=Count("id", filter=booked & Q(scheduled_for__lt=today)),
+        done=Count("id", filter=Q(status="DONE")),
+        cancelled=Count("id", filter=Q(status="CANCELLED")))
+
+
+@router.get("/consultations/{consultation_id}", response=DetailOut, summary="A consultation")
 def get_consultation(request, consultation_id: UUID):
-    return _out(_get(request, consultation_id))
+    c = _get(request, consultation_id)
+    return _out(c, removable=rules.removable(c))
 
 
 class BookIn(Schema):
@@ -188,3 +226,25 @@ def cancel(request, consultation_id: UUID, body: CloseIn):
     c = _act(request, consultation_id, "consultation.cancel",
              lambda c: rules.cancel(c, staff=request.user, note=body.note))
     return _out(_qs().get(pk=c.pk))
+
+
+@router.post("/consultations/{consultation_id}/reopen", response=ConsultationOut,
+             summary="Put a closed request back in the queue")
+def reopen(request, consultation_id: UUID):
+    c = _act(request, consultation_id, "consultation.reopen", lambda c: rules.reopen(c, staff=request.user))
+    return _out(_qs().get(pk=c.pk))
+
+
+@router.delete("/consultations/{consultation_id}", response={204: None},
+               summary="Remove a spam request and the person it made")
+def remove_spam(request, consultation_id: UUID):
+    """Only a waiting request whose form made a new person nobody has used
+    since (`removable`); otherwise 409. Cannot be undone."""
+    c = _get(request, consultation_id)
+    try:
+        with transaction.atomic():
+            audit.record(request, "consultation.remove_spam", c, before=audit.snapshot(c))
+            rules.remove_spam(c)
+    except ConsultationRefused as e:
+        raise HttpError(409, str(e)) from None
+    return Status(204, None)
