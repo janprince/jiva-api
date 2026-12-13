@@ -25,7 +25,8 @@ def welcome(account: Account, email: str) -> None:
     """Send the welcome email once per account (welcomed_at), after commit."""
     if Account.objects.filter(pk=account.pk, welcomed_at__isnull=True).update(welcomed_at=timezone.now()):
         name = account.person.given_name
-        transaction.on_commit(lambda: mail.send_templated("identity/email/welcome", email, {"name": name}))
+        transaction.on_commit(lambda: mail.send_templated("identity/email/welcome", email, {"name": name}),
+                              robust=True)  # a failed email is logged; the sign-up stands
 
 
 @receiver(signals.email_confirmed)

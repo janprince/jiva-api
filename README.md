@@ -19,7 +19,7 @@ uv run python manage.py runserver
 ```
 
 - Emails and texts are printed to the console unless `EMAIL_BACKEND` and
-  `SMS_BACKEND` say otherwise (see `.env.example`: SMTP, Arkesel, Google client ids).
+  `SMS_BACKEND` say otherwise (see `.env.example`: Resend, Arkesel, Google client ids).
 - Made-up people, centres and two staff accounts for trying the portal or the
   websites: `uv run python manage.py seed_demo` (refuses unless `DEBUG` is on;
   the demo accounts and password are in the command's docstring).

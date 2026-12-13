@@ -31,7 +31,10 @@ class AccountAdapter(DefaultAccountAdapter):
         user = context.get("user")
         person = getattr(user, "person", None) if user is not None else None
         context = {**mail.context(name=person.given_name if person else ""), **context}
-        super().send_mail(template_prefix, email, context)
+        try:
+            super().send_mail(template_prefix, email, context)
+        except Exception:  # a failed email must not become a 500: they can ask for the code again
+            log.exception("The email %s could not be sent", template_prefix)
 
     # --- Phone numbers (optional: added and verified after sign-up) -------------
 

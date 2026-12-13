@@ -34,6 +34,17 @@ def _never_reach_arkesel(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_reach_resend(monkeypatch):
+    """No test may call the real Resend; its own tests replace this."""
+    from apps.core import resend
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("A test tried to reach Resend.")
+
+    monkeypatch.setattr(resend, "request", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _never_reach_file_storage(monkeypatch, settings):
     """No test may call R2. Links are signed with made-up credentials; tests
     that delete files see `storage_calls`."""

@@ -261,8 +261,10 @@ GIFT_LIMITS_MINOR = {"GHS": (10_00, 100_000_00), "USD": (1_00, 10_000_00)}
 PAYMENT_FALLBACK_EMAIL_DOMAIN = env("PAYMENT_FALLBACK_EMAIL_DOMAIN", default="payments.invalid")
 
 # Email: sign-in and verification codes, welcome and enrolment emails.
-# Production sends through SMTP (EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend).
+# Production sends through Resend (EMAIL_BACKEND=apps.core.resend.ResendBackend and
+# RESEND_API_KEY); Django's SMTP backend works too where the host allows SMTP.
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
+RESEND_API_KEY = env("RESEND_API_KEY", default="")
 EMAIL_HOST = env("EMAIL_HOST", default="localhost")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
@@ -302,5 +304,13 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
-    "loggers": {"apps": {"handlers": ["console"], "level": env("LOG_LEVEL", default="INFO")}},
+    "loggers": {
+        "apps": {"handlers": ["console"], "level": env("LOG_LEVEL", default="INFO")},
+        # Django logs nothing to the console when DEBUG is off; without this a
+        # 500 in production leaves no trace of its cause.
+        "django": {"handlers": ["console"], "level": "INFO" if DEBUG else "WARNING"},
+        # Bots asking for pages that do not exist, or by the wrong host name.
+        "django.request": {"level": "WARNING" if DEBUG else "ERROR"},
+        "django.security.DisallowedHost": {"level": "CRITICAL"},
+    },
 }

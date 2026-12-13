@@ -55,7 +55,7 @@ def ask(person: Person, *, program: Program, level: str, course: Course | None =
 def _decide(req: AccessRequest, status: str, staff: Account, note: str) -> AccessRequest:
     req.status, req.decided_by, req.decided_at, req.decision_note = status, staff, timezone.now(), note.strip()
     req.save()
-    transaction.on_commit(lambda: _email(req))
+    transaction.on_commit(lambda: _email(req), robust=True)  # a failed email is logged; the decision stands
     return req
 
 
