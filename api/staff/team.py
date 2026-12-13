@@ -72,24 +72,29 @@ def staff_me(request):
 
 
 class ProgramRef(CodeName):
+    id: UUID
     has_levels: bool
+
+
+class ChannelRef(CodeName):
+    id: UUID
 
 
 class LookupsOut(Schema):
     programs: list[ProgramRef]
     levels: list[CodeName]
     roles: list[CodeName]
-    channels: list[CodeName]
+    channels: list[ChannelRef]
     centres: list[CentreRef]
 
 
 @router.get("/lookups", response=LookupsOut, summary="Choices for the portal's forms")
 def lookups(request):
     return LookupsOut(
-        programs=[ProgramRef(code=p.code, name=p.name, has_levels=p.has_levels) for p in Program.objects.order_by("code")],
+        programs=[ProgramRef(id=p.id, code=p.code, name=p.name, has_levels=p.has_levels) for p in Program.objects.order_by("code")],
         levels=[CodeName(code=v, name=n) for v, n in Level.choices],
         roles=[CodeName(code=r.code, name=r.name) for r in Role.objects.all()],
-        channels=[CodeName(code=c.code, name=c.name) for c in Channel.objects.all()],
+        channels=[ChannelRef(id=c.id, code=c.code, name=c.name) for c in Channel.objects.all()],
         centres=[CentreRef(id=c.id, name=c.name) for c in Centre.objects.filter(is_active=True)],
     )
 

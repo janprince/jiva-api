@@ -8,6 +8,7 @@ from .access_requests import router as access_requests_router
 from .base import staff_auth
 from .overview import router as overview_router
 from .consultations import router as consultations_router
+from .editors import router as editors_router
 from .inbox import router as inbox_router
 from .insights import router as insights_router
 from .service import router as service_router
@@ -18,6 +19,7 @@ from .payments import router as payments_router
 from .people import router as people_router
 from .publishing import router as publishing_router
 from .team import router as team_router
+from .video import router as video_router
 
 router = Router(auth=staff_auth)
 router.add_router("", team_router)
@@ -34,3 +36,5 @@ router.add_router("", access_requests_router)
 router.add_router("", overview_router)
 router.add_router("", uploads_router)
 router.add_router("", insights_router)
+router.add_router("", video_router)
+router.add_router("", editors_router)

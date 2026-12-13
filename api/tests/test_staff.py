@@ -285,3 +285,11 @@ def test_event_answers(client, staff, sms_outbox):
     client.put("/v1/events/retreat/rsvp", {"status": "GOING"}, **JSON, **h(member))
     rows = client.get(f"{URL}/events/{event.id}/rsvps", **h(staff("MEDIA_OPERATIONS"))).json()
     assert [(r["name"], r["status"]) for r in rows] == [("Guest", "GOING")]
+
+
+def test_practice_needs_instructions_to_publish(client, staff):
+    editor = h(staff("MEDIA_OPERATIONS"))
+    body = {"title": "Daily practice", "slug": "daily-practice", "status": "PUBLISHED"}
+    r = client.post(f"{URL}/practices", body, **JSON, **editor)
+    assert r.status_code == 422
+    assert client.post(f"{URL}/practices", {**body, "instructions": "Start here."}, **JSON, **editor).status_code == 201

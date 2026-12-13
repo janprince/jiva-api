@@ -314,3 +314,6 @@ LOGGING = {
         "django.security.DisallowedHost": {"level": "CRITICAL"},
     },
 }
+
+# Optional, for staff video metadata and YouTube runtimes.
+YOUTUBE_API_KEY = env("YOUTUBE_API_KEY", default="")

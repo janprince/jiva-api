@@ -11,16 +11,21 @@ list (filters, pages), get, create, edit (only the fields sent), delete.
 - Only drafts can be deleted. Anything that was published is archived instead
   (set its status), so progress, saved items and links keep working.
 - Every write is recorded in audit_log.
+- A record with an address (`slug`) gets one from its title when none is sent.
+- Lessons, practices and content are saved together with their videos,
+  practices and topics (attached.py).
 """
 
 import types
 from collections.abc import Callable
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
-from django.db.models import ProtectedError
+from django.db.models import F, ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.text import slugify
 from ninja import ModelSchema, Query, Router, Schema, Status
 from ninja.errors import HttpError
 from pydantic import create_model
@@ -34,11 +39,15 @@ from apps.payments.models import Price
 from apps.staff import audit
 from apps.staff.permissions import Perm
 
+from . import attached
+from .attached import Attached
 from .base import PageIn, PageOut, paginate, require
 
 router = Router(tags=["staff: publishing"])
 
 READ_ONLY = ["id", "created_at", "updated_at", "legacy_id"]
+# Required columns the API fills in when they are left out.
+FILLED_IN = {Lesson: ("slug", "position")}
 
 
 def _schemas(model: type[models.Model]):
@@ -53,9 +62,11 @@ def _schemas(model: type[models.Model]):
 
         return types.new_class(class_name, (ModelSchema,), exec_body=body)
 
-    read_only = [f.name for f in model._meta.concrete_fields if f.name in READ_ONLY]
+    names = {f.name for f in model._meta.concrete_fields}
+    read_only = [name for name in READ_ONLY if name in names]
+    optional = [name for name in FILLED_IN.get(model, ("slug",)) if name in names]
     return (
-        make("In", exclude=read_only),
+        make("In", exclude=read_only, **({"fields_optional": optional} if optional else {})),
         make("Patch", exclude=read_only, fields_optional="__all__"),
         make("Out", fields="__all__"),
     )
@@ -71,7 +82,25 @@ def _apply(obj: models.Model, data: dict) -> None:
         setattr(obj, field.attname, value)
 
 
+def _fill_slug(obj: models.Model) -> None:
+    """An address from the title, with a number when another record has it."""
+    if getattr(obj, "slug", None) != "":
+        return
+    size = obj._meta.get_field("slug").max_length
+    base = slugify(getattr(obj, "title", "") or getattr(obj, "name", ""))[:size].strip("-") or "untitled"
+    slug, n = base, 2
+    others = type(obj)._base_manager.exclude(pk=obj.pk)
+    if isinstance(obj, Lesson):
+        others = others.filter(course_id=obj.course_id)
+    elif isinstance(obj, ContentItem):
+        others = others.filter(channel_id=obj.channel_id)
+    while others.filter(slug=slug).exists():
+        slug, n = f"{base[:size - len(str(n)) - 1]}-{n}", n + 1
+    obj.slug = slug
+
+
 def _save(obj: models.Model, prepare: Callable | None) -> None:
+    _fill_slug(obj)
     if prepare:
         prepare(obj)
     obj.full_clean()  # ValidationError → 422 (see api/v1.py)
@@ -93,13 +122,20 @@ def editable(
     select: tuple[str, ...] = (),
     prepare: Callable[[models.Model], None] | None = None,
     drafts_only_delete: bool = True,
-    any_staff_reads: bool = False,
+    any_staff_reads: dict | None = None,
+    extra: Attached | None = None,
 ) -> None:
     """Register list, get, create, edit and delete for `model` at `path`.
     `filters` maps query parameter names to model lookups. With
-    `any_staff_reads`, every staff role may list and open them; `perms` still
-    guard changes."""
+    `any_staff_reads`, every staff role may list and open those it matches;
+    `perms` still guard the rest and changes. `extra` is edited together with the record, and comes back
+    with one record but not in lists."""
     In, Patch, Out = _schemas(model)
+    Detail = Out
+    if extra:
+        In = create_model(In.__name__, __base__=In, **extra.inputs)
+        Patch = create_model(Patch.__name__, __base__=Patch, **extra.inputs)
+        Detail = create_model(f"Staff{model.__name__}Detail", __base__=Out, **extra.outputs)
     name = model._meta.db_table
     filters = dict(filters or {})
     filter_fields = {key: (str | None, None) for key in filters}
@@ -113,14 +149,25 @@ def editable(
     def get(object_id):
         return get_object_or_404(queryset(), id=object_id)
 
-    def can_read(request):
-        if not any_staff_reads:
-            require(request, *perms)
+    def readable(request):
+        if any_staff_reads is not None and not any(request.staff.has(p) for p in perms):
+            return queryset().filter(**any_staff_reads)
+        require(request, *perms)
+        return queryset()
+
+    def detail(obj):
+        for key, value in (extra.read(obj) if extra else {}).items():
+            setattr(obj, key, value)
+        return obj
+
+    def split(body):
+        data, full = body.model_dump(exclude_unset=True), body.model_dump()
+        more = {key: full[key] for key in (extra.inputs if extra else ()) if key in data}
+        return {key: value for key, value in data.items() if key not in more}, more
 
     @router.get(path, response=PageOut[Out], operation_id=f"staff_{name}_list", by_alias=True, summary=f"List {name}")
     def list_(request, page: Query[PageIn], query: Query[Filters]):
-        can_read(request)
-        qs = queryset()
+        qs = readable(request)
         for key, value in query.dict().items():
             if value is None:
                 continue
@@ -130,34 +177,43 @@ def editable(
                     q |= models.Q(**{f"{field}__icontains": value})
                 qs = qs.filter(q)
             else:
-                qs = qs.filter(**{filters[key]: value})
+                lookup = filters[key]
+                value = {"true": True, "false": False}.get(value, value)
+                qs = qs.filter(**{lookup: value.split(",") if lookup.endswith("__in") else value})
         return paginate(qs, page)
 
-    @router.get(f"{path}/{{object_id}}", response=Out, operation_id=f"staff_{name}_get", by_alias=True, summary=f"Get one {name}")
+    @router.get(f"{path}/{{object_id}}", response=Detail, operation_id=f"staff_{name}_get", by_alias=True, summary=f"Get one {name}")
     def get_(request, object_id: UUID):
-        can_read(request)
-        return get(object_id)
+        return detail(get_object_or_404(readable(request), id=object_id))
 
-    @router.post(path, response={201: Out}, operation_id=f"staff_{name}_create", by_alias=True, summary=f"Create {name}")
+    @router.post(path, response={201: Detail}, operation_id=f"staff_{name}_create", by_alias=True, summary=f"Create {name}")
     def create_(request, body: In):
         require(request, *perms)
         obj = model()
-        _apply(obj, body.model_dump(exclude_unset=True))
+        data, more = split(body)
+        _apply(obj, data)
         with transaction.atomic():
             _save(obj, prepare)
             audit.record(request, f"{name}.create", obj, after=audit.snapshot(obj))
-        return Status(201, obj)
+            if more:
+                extra.write(request, obj, more)
+        return Status(201, detail(obj))
 
-    @router.patch(f"{path}/{{object_id}}", response=Out, operation_id=f"staff_{name}_update", by_alias=True, summary=f"Edit {name}")
+    @router.patch(f"{path}/{{object_id}}", response=Detail, operation_id=f"staff_{name}_update", by_alias=True, summary=f"Edit {name}")
     def update_(request, object_id: UUID, body: Patch):
         require(request, *perms)
         with transaction.atomic():
             obj = get(object_id)
             before = audit.snapshot(obj)
-            _apply(obj, body.model_dump(exclude_unset=True))
+            data, more = split(body)
+            _apply(obj, data)
             _save(obj, prepare)
-            audit.record(request, f"{name}.update", obj, before=before, after=audit.snapshot(obj))
-        return obj
+            after = audit.snapshot(obj)
+            if after != before:
+                audit.record(request, f"{name}.update", obj, before=before, after=after)
+            if more:
+                extra.write(request, obj, more)
+        return detail(obj)
 
     @router.delete(f"{path}/{{object_id}}", response={204: None}, operation_id=f"staff_{name}_delete",
                    summary=f"Delete {name}")
@@ -176,10 +232,27 @@ def editable(
         return Status(204, None)
 
 
-def _stamp_publication(item: ContentItem) -> None:
-    """Publishing without a time publishes now."""
+def _check_content(item: ContentItem) -> None:
+    """Publishing without a time publishes now. A button needs somewhere to
+    go, and nothing is taken down before it is shown."""
     if item.status == ContentItem.Status.PUBLISHED and item.published_at is None:
         item.published_at = timezone.now()
+    if item.link_label and not item.link_url:
+        raise ValidationError({"link_url": "Add the address the button opens."})
+    if item.ends_at and item.published_at and item.ends_at <= item.published_at:
+        raise ValidationError({"ends_at": "The end must come after the start."})
+
+
+def _validate_practice(practice: Practice) -> None:
+    if practice.status == Practice.Status.PUBLISHED and not practice.instructions.strip():
+        raise ValidationError({"instructions": "Add instructions before publishing the practice."})
+
+
+def _place_lesson(lesson: Lesson) -> None:
+    """A lesson without a position goes to the end of its course."""
+    if lesson.position is None:
+        last = Lesson.objects.filter(course_id=lesson.course_id).aggregate(n=models.Max("position"))["n"]
+        lesson.position = (last or 0) + 1
 
 
 LEARNING, CONTENT = (Perm.LEARNING,), (Perm.CONTENT,)
@@ -188,30 +261,33 @@ LEARNING, CONTENT = (Perm.LEARNING,), (Perm.CONTENT,)
 editable("/courses", Course, perms=LEARNING, filters={"status": "status", "program": "program__code", "type": "type"},
          search=("title", "slug"), ordering=("position", "title"), select=("program",))
 editable("/lessons", Lesson, perms=LEARNING, filters={"course_id": "course_id", "status": "status"},
-         search=("title",), ordering=("course_id", "position"))
+         search=("title", "course__title"), ordering=("course_id", "position", "id"), prepare=_place_lesson,
+         extra=attached.LESSON)
 editable("/lesson-media", LessonMedia, perms=LEARNING, filters={"lesson_id": "lesson_id"},
          ordering=("lesson_id", "language"), drafts_only_delete=False)
-editable("/practices", Practice, perms=LEARNING, filters={"status": "status"}, search=("title", "slug"), ordering=("title",))
-editable("/lesson-practices", LessonPractice, perms=LEARNING, filters={"lesson_id": "lesson_id"},
+editable("/practices", Practice, perms=LEARNING, filters={"status": "status"}, search=("title", "slug"),
+         ordering=("title",), prepare=_validate_practice, extra=attached.PRACTICE)
+editable("/lesson-practices", LessonPractice, perms=LEARNING, filters={"lesson_id": "lesson_id", "practice_id": "practice_id"},
          ordering=("lesson_id", "position"), drafts_only_delete=False)
 
 # Media, shared by learning and content
 editable("/media", MediaAsset, perms=(Perm.LEARNING, Perm.CONTENT),
-         filters={"kind": "kind", "provider": "provider", "provider_id": "provider_id"},
+         filters={"kind": "kind", "provider": "provider", "provider_id": "provider_id", "status": "status", "ids": "id__in"},
          search=("title", "provider_id"), drafts_only_delete=False)
 
 # Content
 editable("/content-items", ContentItem, perms=CONTENT,
-         filters={"channel": "channel__code", "type": "type", "status": "status"},
+         filters={"channel": "channel__code", "type": "type", "types": "type__in", "status": "status",
+                  "tag_id": "content_tags__tag_id"},
          search=("title", "slug"), ordering=("-published_at", "-created_at"), select=("channel",),
-         prepare=_stamp_publication)
+         prepare=_check_content, extra=attached.CONTENT_ITEM)
 editable("/content-media", ContentMedia, perms=CONTENT, filters={"content_item_id": "content_item_id"},
          ordering=("content_item_id", "position"), drafts_only_delete=False)
 editable("/tags", Tag, perms=CONTENT, search=("name", "slug"), ordering=("name",), drafts_only_delete=False)
 editable("/content-tags", ContentTag, perms=CONTENT, filters={"content_item_id": "content_item_id", "tag_id": "tag_id"},
          drafts_only_delete=False)
 editable("/site-blocks", SiteBlock, perms=CONTENT, filters={"site": "site", "kind": "kind", "status": "status"},
-         search=("title",), ordering=("site", "kind", "position"))
+         search=("title", "subtitle"), ordering=("site", "kind", "position", F("occurred_on").desc(nulls_last=True), "title"))
 
 # Events, campaigns, centres
 editable("/events", Event, perms=(Perm.EVENTS,), filters={"status": "status", "centre_id": "centre_id"},
@@ -225,7 +301,7 @@ editable("/prices", Price, perms=(Perm.PAYMENTS,), filters={"program": "program_
 # The website team's lists
 editable("/teaching-topics", TeachingTopic, perms=CONTENT, filters={"status": "status", "format": "format"},
          search=("topic", "description"), ordering=("topic",), drafts_only_delete=False)
-editable("/resources", DigitalResource, perms=CONTENT, any_staff_reads=True,
+editable("/resources", DigitalResource, perms=CONTENT, any_staff_reads={"is_active": True},
          filters={"category": "category", "audience": "audience", "is_active": "is_active"},
          search=("title", "description", "url"), ordering=("position", "title"), drafts_only_delete=False)
 editable("/volunteer-opportunities", VolunteerOpportunity, perms=CONTENT, filters={"is_active": "is_active"},
