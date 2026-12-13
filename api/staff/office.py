@@ -146,7 +146,7 @@ def _prefix(person_id) -> str:
 def _file_out(f: PersonFile) -> FileOut:
     return FileOut(id=f.id, filename=f.filename, content_type=f.content_type, size_bytes=f.size_bytes,
                    uploaded_by=f.uploaded_by.person.name if f.uploaded_by else None, created_at=f.created_at,
-                   download_url=storage.download_url(f.storage_key))
+                   download_url=storage.download_url(f.storage_key, filename=f.filename))
 
 
 def _storage_ready():

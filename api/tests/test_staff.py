@@ -191,7 +191,8 @@ def test_membership_rules_are_enforced(client, staff):
     person = Person.objects.create(given_name="Efua")
     foundation = f"{URL}/people/{person.id}/memberships/FOUNDATION"
     assert client.post(f"{foundation}/grant", {"level": "BEGINNER"}, **JSON, **h(staff("ADMINISTRATOR"))).status_code == 409
-    assert client.post(f"{foundation}/grant", {}, **JSON, **h(staff("SECRETARY"))).status_code == 403
+    inner = f"{URL}/people/{person.id}/memberships/INNER_SPACE"
+    assert client.post(f"{inner}/grant", {}, **JSON, **h(staff("SECRETARY"))).status_code == 403
     assert client.post(f"{URL}/people/{person.id}/memberships/NOPE/grant", {}, **JSON,
                        **h(staff("ADMINISTRATOR"))).status_code == 404
 

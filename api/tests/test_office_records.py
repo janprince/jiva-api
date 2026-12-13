@@ -60,6 +60,8 @@ def test_files_upload_straight_to_private_storage(client, staff, ama, storage_ca
     listed = client.get(f"{URL}/people/{ama.id}/files", **h(secretary)).json()
     assert listed[0]["filename"] == "Intake form.pdf"
     assert parse_qs(urlsplit(listed[0]["download_url"]).query)["X-Amz-Expires"] == ["300"]
+    assert parse_qs(urlsplit(listed[0]["download_url"]).query)["response-content-disposition"] == [
+        "inline; filename*=UTF-8''Intake%20form.pdf"]
     assert client.post(f"{URL}/people/{ama.id}/files", {**meta, "key": up["key"]}, **JSON, **h(secretary)).status_code == 409
 
     assert client.delete(f"{URL}/files/{r.json()['id']}", **h(secretary)).status_code == 204

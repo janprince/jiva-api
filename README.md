@@ -147,11 +147,11 @@ it is limited to. Roles and their permissions: design doc, section 5.3.
 |---|---|
 | Caller, form choices, overview | `GET /me`, `GET /lookups`, `GET /overview` (counts the caller's role can act on), `GET /insights/inner-space` (students, money, learning, course health; each part only for roles allowed to see it) |
 | Images | `POST /uploads` (`folder`, `filename`, `content_type`, `size_bytes`): PUT the image to `upload_url`, then record it with `POST /media` (`provider: R2`, `storage_key` = `key`, `thumbnail` = `url`) |
-| People | `GET/POST /people` (search `q` by name, phone or email; `centre_id`, `program`, `has_account`), `GET/PATCH /people/{id}` |
+| People | `GET/POST /people` (search `q` by name, phone or email; `centre_id`, `program` with `level` or `ended`, `has_account`), `GET/PATCH /people/{id}`, `GET /people/{id}/learning` (courses they have started), `DELETE /people/{id}` (a record added by mistake; `409` with the reasons while anything that matters points at it) |
 | Contact details | `POST /people/{id}/contact-points`, `PATCH/DELETE /people/{id}/contact-points/{point_id}` |
 | Care record | `PUT /people/{id}/care-record` |
 | Centres | `PUT/DELETE /people/{id}/centres/{centre_id}` (leaving keeps the row, with a date) |
-| Memberships | `POST /people/{id}/memberships/{program}/grant`, `/revoke`, `/level`; `GET …/history` |
+| Memberships | `POST /people/{id}/memberships/{program}/grant`, `/revoke`, `/level`; `GET …/history`. Grant takes `months` (added to the current end date) or `expires_at`. `FOUNDATION` is also open to anyone with office-wide `people.edit` |
 | Level requests | `GET /access-requests?status=PENDING`, `POST /access-requests/{id}/approve`, `/decline` (with a `note` for the student's email). Approving never lowers a level |
 | Inquiries, files | `GET/POST /people/{id}/inquiries`, `PATCH/DELETE /inquiries/{id}`; `POST /people/{id}/files/upload` (gives an R2 upload link: PUT the bytes there), `POST /people/{id}/files` (records it), `GET /people/{id}/files` (with 5-minute download links), `DELETE /files/{id}` |
 | Consultations | `GET /consultations` (`status`, `scheduled_from`, `scheduled_to`, `person_id`, `q`), `GET /consultations/counts`, `GET /consultations/{id}`, `POST /consultations` (book for someone), `POST /consultations/{id}/schedule` (book or move; `send_sms`), `/text`, `/done`, `/cancel`, `/reopen` (a request closed without a date), `DELETE /consultations/{id}` (spam: only while `removable`, deletes the person the form made too) |

@@ -46,8 +46,9 @@ def _hmac(key: bytes, msg: str) -> bytes:
 
 
 def presign(method: str, *, host: str, path: str, access_key: str, secret_key: str, region: str,
-            expires: int, now: dt.datetime | None = None, scheme: str = "https") -> str:
-    """A SigV4 query-signed URL for `method` on https://host/path."""
+            expires: int, now: dt.datetime | None = None, scheme: str = "https", extra: dict | None = None) -> str:
+    """A SigV4 query-signed URL for `method` on https://host/path. `extra` are
+    more query values to sign."""
     now = now or dt.datetime.now(dt.UTC)
     amz_date, day = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
     scope = f"{day}/{region}/s3/aws4_request"
@@ -58,6 +59,7 @@ def presign(method: str, *, host: str, path: str, access_key: str, secret_key: s
         "X-Amz-Date": amz_date,
         "X-Amz-Expires": str(expires),
         "X-Amz-SignedHeaders": "host",
+        **(extra or {}),
     }
     canonical_query = "&".join(f"{urllib.parse.quote(k, safe='~')}={urllib.parse.quote(v, safe='~')}"
                                for k, v in sorted(query.items()))
@@ -68,14 +70,14 @@ def presign(method: str, *, host: str, path: str, access_key: str, secret_key: s
     return f"{scheme}://{host}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}"
 
 
-def _url(method: str, key: str, expires: int, *, public: bool = False) -> str:
+def _url(method: str, key: str, expires: int, *, public: bool = False, extra: dict | None = None) -> str:
     if not (public_is_configured() if public else is_configured()):
         raise StorageError("File storage is not set up (R2_* settings).")
     endpoint = urllib.parse.urlsplit(settings.R2_ENDPOINT)
     bucket = settings.R2_PUBLIC_BUCKET if public else settings.R2_PRIVATE_BUCKET
     return presign(method, host=endpoint.netloc, path=f"/{bucket}/{key}",
                    access_key=settings.R2_ACCESS_KEY_ID, secret_key=settings.R2_SECRET_ACCESS_KEY,
-                   region=REGION, expires=expires, scheme=endpoint.scheme or "https")
+                   region=REGION, expires=expires, scheme=endpoint.scheme or "https", extra=extra)
 
 
 def new_key(prefix: str, filename: str) -> str:
@@ -90,8 +92,11 @@ def upload_url(key: str, expires: int = 15 * 60) -> str:
     return _url("PUT", key, expires)
 
 
-def download_url(key: str, expires: int = 5 * 60) -> str:
-    return _url("GET", key, expires)
+def download_url(key: str, expires: int = 5 * 60, filename: str = "") -> str:
+    """Opens in the browser when it can; saved under `filename`, not the key."""
+    extra = {"response-content-disposition": f"inline; filename*=UTF-8''{urllib.parse.quote(filename, safe='')}"} \
+        if filename else None
+    return _url("GET", key, expires, extra=extra)
 
 
 def public_upload_url(key: str, expires: int = 15 * 60) -> str:

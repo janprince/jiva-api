@@ -6,24 +6,34 @@ Centre leaders see and edit only people currently affiliated with their
 centre; everyone else with the permission sees everyone. Care records need
 people.private. Membership changes go through apps/memberships/services.py, which
 writes membership_event; every change here is also written to audit_log.
+
+Foundation membership needs no approval and the inbox already lets the office
+accept one, so staff who edit everyone's records (people.edit, not limited to
+a centre) may also record or end it; other memberships need memberships.manage.
 """
 
 from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
+from allauth.socialaccount.models import SocialAccount
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Count, F, Max, Prefetch, Q, Value
+from django.db.models.functions import Coalesce, Concat, Lower, NullIf
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from ninja import Field, Query, Router, Schema, Status
 from ninja.errors import HttpError
 
 from apps.community.models import Centre, CentreAffiliation
+from apps.core.models import PublishStatus
+from apps.learning.models import Lesson, LessonProgress
 from apps.memberships import services as memberships
 from apps.memberships.models import Membership, MembershipEvent, Program
+from apps.people import removal
 from apps.people.models import CareRecord, ContactPoint, Person
-from apps.people.normalize import normalize_phone
+from apps.people.normalize import normalize_email, normalize_phone
 from apps.staff import audit
 from apps.staff.permissions import Perm
 
@@ -83,6 +93,8 @@ class AccountOut(Schema):
     id: UUID
     is_active: bool
     last_login: datetime | None
+    signs_in_with: list[str] = Field(description="PASSWORD, GOOGLE; an emailed code always works.")
+    onboarded: bool = Field(description="Finished the website's welcome tour.")
 
 
 class CareRecordOut(Schema):
@@ -134,9 +146,21 @@ class ContactPointIn(Schema):
     is_primary: bool = False
 
 
+class CareRecordIn(Schema):
+    father_name: str = ""
+    mother_name: str = ""
+    religion: str = ""
+    referral: str = ""
+    staff_notes: str = ""
+
+
 class PersonIn(PersonFields):
+    """Needs a name: the given name, family name or display name."""
+
     contact_points: list[ContactPointIn] = []
     centre_id: UUID | None = Field(None, description="Required for centre leaders: one of their centres.")
+    care_record: CareRecordIn | None = Field(None, description="Only with the people.private permission.")
+    foundation_member: bool = Field(False, description="Also make them a Foundation member.")
 
 
 class PersonPatch(Schema):
@@ -153,16 +177,9 @@ class PersonPatch(Schema):
 
 
 class ContactPointPatch(Schema):
+    value: str | None = Field(None, description="Not for one they sign in with. A changed value is no longer verified.")
     label: str | None = None
     is_primary: bool | None = None
-
-
-class CareRecordIn(Schema):
-    father_name: str = ""
-    mother_name: str = ""
-    religion: str = ""
-    referral: str = ""
-    staff_notes: str = ""
 
 
 class AffiliationIn(Schema):
@@ -172,17 +189,28 @@ class AffiliationIn(Schema):
 
 class GrantIn(Schema):
     level: Literal["BEGINNER", "INTERMEDIATE", "ADVANCED"] | None = None
-    expires_at: datetime | None = Field(None, description="Empty: never expires.")
-    note: str = ""
+    expires_at: datetime | None = Field(None, description="Empty, with no months either: never expires.")
+    months: int | None = Field(None, ge=1, le=120, description="Instead of expires_at: months added to the current end "
+                                                              "while it is running, otherwise counted from now.")
+    note: str = Field("", max_length=2000)
 
 
 class NoteIn(Schema):
-    note: str = ""
+    note: str = Field("", max_length=2000)
 
 
 class LevelIn(Schema):
     level: Literal["BEGINNER", "INTERMEDIATE", "ADVANCED"]
     note: str = ""
+
+
+class CourseProgressOut(Schema):
+    course_id: UUID
+    title: str
+    lessons: int = Field(description="Published lessons in the course.")
+    started: int
+    completed: int
+    last_at: datetime
 
 
 class MembershipEventOut(Schema):
@@ -234,7 +262,9 @@ def _person_out(request, person: Person) -> PersonOut:
                            joined_at=a.joined_at, left_at=a.left_at)
             for a in person.centre_affiliations.all()
         ],
-        account=AccountOut(id=account.id, is_active=account.is_active, last_login=account.last_login) if account else None,
+        account=AccountOut(id=account.id, is_active=account.is_active, last_login=account.last_login,
+                           signs_in_with=_signs_in_with(account), onboarded=account.onboarded_at is not None)
+        if account else None,
         care_record=_care_out(request, person),
     )
 
@@ -247,15 +277,79 @@ def _care_out(request, person: Person) -> CareRecordOut | None:
     return CareRecordOut(**{f: getattr(care, f) for f in CareRecordOut.model_fields})
 
 
-def _add_contact_point(person: Person, body: ContactPointIn) -> ContactPoint:
-    if body.is_primary:
-        person.contact_points.filter(kind=body.kind, is_primary=True).update(is_primary=False)
+def _signs_in_with(account) -> list[str]:
+    google = SocialAccount.objects.filter(user=account, provider="google").exists()
+    return [m for m, on in (("PASSWORD", account.has_usable_password()), ("GOOGLE", google)) if on]
+
+
+def _clean(obj) -> None:
+    """Whitespace off, then the model's own rules (lengths, choices): 422 with the field at fault."""
+    for f in obj._meta.concrete_fields:
+        if isinstance(value := getattr(obj, f.attname), str):
+            setattr(obj, f.attname, value.strip())
+    obj.clean_fields()
+
+
+def _clean_person(person: Person) -> None:
+    _clean(person)
+    if not person.name:
+        raise HttpError(422, "Write their name.")
+    if person.date_of_birth and person.date_of_birth > timezone.localdate():
+        raise HttpError(422, "The date of birth is in the future.")
+    person.country = person.country.upper()
+
+
+def _contact_value(kind: str, value: str) -> str:
+    if kind == ContactPoint.Kind.PHONE:
+        return normalize_phone(value)
+    value = normalize_email(value)
+    validate_email(value)
+    return value
+
+
+def _save_contact_point(point: ContactPoint) -> ContactPoint:
+    _clean(point)
+    if point.is_primary:
+        point.person.contact_points.filter(kind=point.kind, is_primary=True).exclude(pk=point.pk).update(is_primary=False)
     try:
         with transaction.atomic():
-            return ContactPoint.objects.create(person=person, kind=body.kind, value=body.value,
-                                               label=body.label, is_primary=body.is_primary)
+            point.save()
     except IntegrityError:
-        raise HttpError(409, f"{body.value} is already on this person's record.") from None
+        raise HttpError(409, f"{point.value} is already on this person's record.") from None
+    return point
+
+
+def _add_contact_point(person: Person, body: ContactPointIn) -> ContactPoint:
+    return _save_contact_point(ContactPoint(person=person, kind=body.kind, value=_contact_value(body.kind, body.value),
+                                            label=body.label, is_primary=body.is_primary))
+
+
+def _refuse_twice(person: Person, phones: set[str]) -> None:
+    """The old office's rule: one record per name and phone. Families share
+    phones, so the phone alone is fine. Forms match on the same pair."""
+    others = Person.objects.filter(contact_points__kind=ContactPoint.Kind.PHONE, contact_points__value__in=phones)
+    if any(o.name.lower() == person.name.lower() for o in others):
+        raise HttpError(409, f"{person.name} is already in People with this phone number.")
+
+
+def _save_care_record(request, person: Person, body: CareRecordIn) -> None:
+    """Saving it unchanged (or still empty) records nothing."""
+    existing = CareRecord.objects.filter(person=person).first() or CareRecord()
+    if all(getattr(existing, field) == value.strip() for field, value in body.dict().items()):
+        return
+    record, _ = CareRecord.objects.select_for_update().get_or_create(person=person)
+    before = audit.snapshot(record)
+    for field, value in body.dict().items():
+        setattr(record, field, value)
+    _clean(record)
+    record.save()
+    audit.record(request, "care_record.update", record, before=before, after=audit.snapshot(record))
+
+
+def _may_change_membership(request, program: str) -> bool:
+    staff = request.staff
+    return staff.has(Perm.MEMBERSHIPS) or (
+        program == Program.FOUNDATION and staff.has(Perm.PEOPLE_EDIT) and staff.centres(Perm.PEOPLE_EDIT) is None)
 
 
 def _check_centre_scope(request, centre_id: UUID | None, perm=Perm.PEOPLE_EDIT) -> None:
@@ -271,6 +365,8 @@ class PeopleFilters(Schema):
     q: str | None = Field(None, max_length=100, description="Name, phone or email.")
     centre_id: UUID | None = None
     program: str | None = Field(None, description="Only current members of this program.")
+    level: Literal["BEGINNER", "INTERMEDIATE", "ADVANCED"] | None = Field(None, description="With program: at this level.")
+    ended: bool = Field(False, description="With program: those whose membership has ended instead.")
     has_account: bool | None = None
 
 
@@ -278,11 +374,12 @@ def filter_people(qs, filters: PeopleFilters):
     """The people list's filters, shared with bulk SMS audiences."""
     if filters.q:
         q = filters.q.strip()
-        match = (Q(given_name__icontains=q) | Q(family_name__icontains=q) | Q(display_name__icontains=q)
-                 | Q(contact_points__value__icontains=q.lower()))
-        if len(q.split()) == 2:  # "Ama Mensah"
-            first, last = q.split()
-            match |= Q(given_name__icontains=first, family_name__icontains=last)
+        match = Q(contact_points__value__icontains=q.lower())
+        if words := q.split():  # "Ama Mensah", "mensah ama": every word somewhere in their names
+            names = Q()
+            for word in words:
+                names &= Q(given_name__icontains=word) | Q(family_name__icontains=word) | Q(display_name__icontains=word)
+            match |= names
         try:
             match |= Q(contact_points__value=normalize_phone(q))  # "024 412 3456" finds +233244123456
         except Exception:
@@ -292,8 +389,12 @@ def filter_people(qs, filters: PeopleFilters):
         qs = qs.filter(centre_affiliations__centre_id=filters.centre_id, centre_affiliations__left_at__isnull=True)
     if filters.program:
         now = timezone.now()
-        qs = qs.filter(Q(memberships__expires_at__isnull=True) | Q(memberships__expires_at__gt=now),
-                       memberships__program__code=filters.program, memberships__status=Membership.Status.ACTIVE)
+        mine = Membership.objects.filter(program__code=filters.program)
+        if filters.level:
+            mine = mine.filter(level=filters.level)
+        current = Q(status=Membership.Status.ACTIVE) & (Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+        mine = mine.exclude(current) if filters.ended else mine.filter(current)
+        qs = qs.filter(id__in=mine.values("person_id"))
     if filters.has_account is not None:
         qs = qs.filter(account__isnull=not filters.has_account)
     return qs.distinct()
@@ -303,7 +404,9 @@ def filter_people(qs, filters: PeopleFilters):
 def list_people(request, filters: Query[PeopleFilters], page: Query[PageIn]):
     require(request, Perm.PEOPLE_VIEW)
     qs = filter_people(_visible(request), filters)
-    qs = qs.distinct().order_by("given_name", "family_name", "id").prefetch_related(
+    # By the name they are shown with: imported people have only a display name.
+    qs = qs.annotate(sort_name=Lower(Coalesce(NullIf("display_name", Value("")), Concat(F("given_name"), Value(" "), F("family_name"))))) \
+        .distinct().order_by("sort_name", "id").prefetch_related(
         "contact_points",
         Prefetch("memberships", queryset=Membership.objects.select_related("program")),
         Prefetch("centre_affiliations", queryset=CentreAffiliation.objects.filter(left_at__isnull=True).select_related("centre")),
@@ -329,14 +432,26 @@ def create_person(request, body: PersonIn):
     emails are contact details only; signing in is set up when they sign up."""
     require(request, Perm.PEOPLE_EDIT)
     _check_centre_scope(request, body.centre_id)
+    if body.care_record:
+        require(request, Perm.PEOPLE_PRIVATE)
+    if body.foundation_member and not _may_change_membership(request, Program.FOUNDATION):
+        raise HttpError(403, "Your role does not allow this.")
+    person = Person(**body.dict(include=set(PERSON_FIELDS)))
+    _clean_person(person)
+    _refuse_twice(person, {_contact_value(p.kind, p.value) for p in body.contact_points if p.kind == "PHONE"})
     with transaction.atomic():
-        person = Person.objects.create(**body.dict(include=set(PERSON_FIELDS)))
+        person.save()
         for point in body.contact_points:
             _add_contact_point(person, point)
+        if body.care_record:
+            _save_care_record(request, person, body.care_record)
         if body.centre_id:
             centre = get_object_or_404(Centre, id=body.centre_id)
             CentreAffiliation.objects.create(person=person, centre=centre, is_primary=True, joined_at=timezone.now())
         audit.record(request, "person.create", person, after=audit.snapshot(person))
+        if body.foundation_member:
+            m = memberships.join_foundation(person, actor=request.user, source=Membership.Source.OFFICE)
+            audit.record(request, "membership.grant", m, after=audit.snapshot(m))
     return Status(201, _person_out(request, person))
 
 
@@ -351,9 +466,44 @@ def update_person(request, person_id: UUID, body: PersonPatch):
     before = audit.snapshot(person)
     for field, value in body.dict(exclude_unset=True).items():
         setattr(person, field, value if value is not None or field == "date_of_birth" else "")
-    person.save()
-    audit.record(request, "person.update", person, before=before, after=audit.snapshot(person))
+    _clean_person(person)
+    with transaction.atomic():
+        person.save()
+        audit.record(request, "person.update", person, before=before, after=audit.snapshot(person))
     return _person_out(request, person)
+
+
+@router.delete("/people/{person_id}", response={204: None}, summary="Delete someone added by mistake")
+def delete_person(request, person_id: UUID):
+    """Cannot be undone. Their contact details, care record, inquiries, centres
+    and Foundation membership go too; `409` says what else they have (an
+    account, payments, consultations, files…) when they can't be deleted."""
+    person = _person(request, person_id, Perm.PEOPLE_EDIT)
+    if request.staff.centres(Perm.PEOPLE_EDIT) is not None:
+        raise HttpError(403, "Ask the office to delete someone.")
+    try:
+        with transaction.atomic():
+            for inquiry in person.inquiries.all():
+                audit.record(request, "inquiry.delete", inquiry, before=audit.snapshot(inquiry))
+            audit.record(request, "person.delete", person, before=audit.snapshot(person))
+            removal.remove(person)
+    except removal.RemovalRefused as e:
+        raise HttpError(409, str(e)) from None
+    return Status(204, None)
+
+
+@router.get("/people/{person_id}/learning", response=list[CourseProgressOut], summary="Courses they have started")
+def person_learning(request, person_id: UUID):
+    """How far they are in each Inner Space course, latest first."""
+    person = _person(request, person_id, Perm.MEMBERSHIPS)
+    rows = LessonProgress.objects.filter(account__person=person, lesson__status=PublishStatus.PUBLISHED) \
+        .values("lesson__course_id", "lesson__course__title") \
+        .annotate(started=Count("id"), completed=Count("completed_at"), last_at=Max("updated_at")).order_by("-last_at")
+    totals = dict(Lesson.objects.filter(course__in=[r["lesson__course_id"] for r in rows], status=PublishStatus.PUBLISHED)
+                  .order_by().values_list("course_id").annotate(n=Count("id")))
+    return [CourseProgressOut(course_id=r["lesson__course_id"], title=r["lesson__course__title"],
+                              lessons=totals.get(r["lesson__course_id"], 0), started=r["started"],
+                              completed=r["completed"], last_at=r["last_at"]) for r in rows]
 
 
 # --- Contact details --------------------------------------------------------------------
@@ -374,13 +524,15 @@ def update_contact_point(request, person_id: UUID, point_id: UUID, body: Contact
     with transaction.atomic():
         point = get_object_or_404(person.contact_points.select_for_update(), id=point_id)
         before = audit.snapshot(point)
+        if body.value is not None and (value := _contact_value(point.kind, body.value)) != point.value:
+            if point.can_sign_in:
+                raise HttpError(409, "This is what they sign in with. They can change it in the app.")
+            point.value, point.verified_at = value, None
         if body.label is not None:
             point.label = body.label
         if body.is_primary is not None:
-            if body.is_primary:
-                person.contact_points.filter(kind=point.kind, is_primary=True).exclude(id=point.id).update(is_primary=False)
             point.is_primary = body.is_primary
-        point.save()
+        _save_contact_point(point)
         audit.record(request, "contact_point.update", point, before=before, after=audit.snapshot(point))
     return _person_out(request, person)
 
@@ -388,7 +540,8 @@ def update_contact_point(request, person_id: UUID, point_id: UUID, body: Contact
 @router.delete("/people/{person_id}/contact-points/{point_id}", response=PersonOut, summary="Remove a phone or email")
 def delete_contact_point(request, person_id: UUID, point_id: UUID):
     """A phone or email the person signs in with cannot be removed here; they
-    change it themselves in the app."""
+    change it themselves in the app. When it was the main one, the next one
+    becomes main: the one messages would go to anyway."""
     person = _person(request, person_id, Perm.PEOPLE_EDIT)
     point = get_object_or_404(person.contact_points, id=point_id)
     if point.can_sign_in:
@@ -396,6 +549,12 @@ def delete_contact_point(request, person_id: UUID, point_id: UUID):
     with transaction.atomic():
         audit.record(request, "contact_point.delete", point, before=audit.snapshot(point))
         point.delete()
+        if point.is_primary and (heir := person.contact_points.filter(kind=point.kind)
+                                 .order_by(F("verified_at").asc(nulls_last=True), "created_at").first()):
+            before = audit.snapshot(heir)
+            heir.is_primary = True
+            heir.save(update_fields=["is_primary", "updated_at"])
+            audit.record(request, "contact_point.update", heir, before=before, after=audit.snapshot(heir))
     return _person_out(request, person)
 
 
@@ -407,12 +566,7 @@ def save_care_record(request, person_id: UUID, body: CareRecordIn):
     person = _person(request, person_id, Perm.PEOPLE_EDIT)
     require(request, Perm.PEOPLE_PRIVATE)
     with transaction.atomic():
-        record, _ = CareRecord.objects.select_for_update().get_or_create(person=person)
-        before = audit.snapshot(record)
-        for field, value in body.dict().items():
-            setattr(record, field, value)
-        record.save()
-        audit.record(request, "care_record.update", record, before=before, after=audit.snapshot(record))
+        _save_care_record(request, person, body)
     return _person_out(request, person)
 
 
@@ -460,8 +614,9 @@ def end_affiliation(request, person_id: UUID, centre_id: UUID):
 
 
 def _membership_change(request, person_id: UUID, program: str, action: str, change) -> PersonOut:
-    require(request, Perm.MEMBERSHIPS)
-    person = _person(request, person_id, Perm.MEMBERSHIPS)
+    if not _may_change_membership(request, program):
+        raise HttpError(403, "Your role does not allow this.")
+    person = _person(request, person_id, Perm.MEMBERSHIPS if request.staff.has(Perm.MEMBERSHIPS) else Perm.PEOPLE_EDIT)
     get_object_or_404(Program, code=program)
     with transaction.atomic():
         before = audit.snapshot(Membership.objects.filter(person=person, program__code=program).first())
@@ -475,10 +630,15 @@ def _membership_change(request, person_id: UUID, program: str, action: str, chan
 
 @router.post("/people/{person_id}/memberships/{program}/grant", response=PersonOut, summary="Grant or renew a membership")
 def grant_membership(request, person_id: UUID, program: str, body: GrantIn):
-    """A renewal keeps the Inner Space level unless a new one is given."""
+    """A renewal keeps the Inner Space level unless a new one is given. With
+    neither `expires_at` nor `months` it never expires."""
+    if body.expires_at and body.months:
+        raise HttpError(422, "Send months or expires_at, not both.")
+    if body.expires_at and body.expires_at <= timezone.now():
+        raise HttpError(422, "Choose an end date that hasn’t passed.")
     return _membership_change(request, person_id, program, "grant", lambda person: memberships.grant(
         person, program, source=Membership.Source.OFFICE, actor=request.user,
-        level=body.level, expires_at=body.expires_at, note=body.note,
+        level=body.level, expires_at=body.expires_at, months=body.months, note=body.note.strip(),
     ))
 
 

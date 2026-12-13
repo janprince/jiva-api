@@ -4,6 +4,7 @@ other code changes a membership directly. Each change and its history row are
 saved in one database transaction.
 """
 
+import calendar
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,6 +46,13 @@ def _record(m: Membership, type_: str, before: dict | None, actor: Account | Non
     )
 
 
+def add_months(moment: datetime, months: int) -> datetime:
+    """Whole months later; 31 January plus one month is the last day of February."""
+    years, month = divmod(moment.month - 1 + months, 12)
+    year, month = moment.year + years, month + 1
+    return moment.replace(year=year, month=month, day=min(moment.day, calendar.monthrange(year, month)[1]))
+
+
 def current_membership(person: Person, program_code: str) -> Membership | None:
     m = Membership.objects.select_related("program").filter(person=person, program__code=program_code).first()
     return m if m and m.is_current() else None
@@ -75,16 +83,25 @@ def grant(
     actor: Account | None = None,
     level: str | None = None,
     expires_at: datetime | None = None,
+    months: int | None = None,
     note: str = "",
     payment=None,
 ) -> Membership:
     """Start or renew a membership (an office grant or a confirmed payment).
-    A renewal keeps the existing level unless a new one is given. `payment`
-    is the payment behind it, kept in the history."""
+    A renewal keeps the existing level unless a new one is given. `months`
+    count from the current end while it is still running, otherwise from now
+    (instead of `expires_at`). `payment` is the payment behind it, kept in
+    the history."""
     program = Program.objects.get(code=program_code)
     if level and not program.has_levels:
         raise MembershipError(f"{program.code} has no levels")
     m = _locked(person, program)
+    if months:
+        running = m is not None and m.is_current()
+        if running and m.expires_at is None:
+            raise MembershipError("This membership never ends, so there is nothing to extend. "
+                                  "To give it an end, choose a date.")
+        expires_at = add_months(m.expires_at if running else timezone.now(), months)
     before = _snapshot(m)
     renewing = m is not None
     m = m or Membership(person=person, program=program)
@@ -129,6 +146,8 @@ def revoke(person: Person, program_code: str, *, actor: Account | None = None, n
     m = _locked(person, Program.objects.get(code=program_code))
     if m is None:
         raise MembershipError("No membership to revoke")
+    if m.status == Status.CANCELLED:
+        raise MembershipError("This membership has already ended.")
     before = _snapshot(m)
     m.status = Status.CANCELLED
     m.save()
@@ -143,6 +162,8 @@ def change_level(person: Person, program_code: str, level: str, *, actor: Accoun
         raise MembershipError("No membership with levels")
     if level not in Level.values:
         raise MembershipError(f"Unknown level {level!r}")
+    if level == m.level:
+        raise MembershipError(f"They are already at the {Level(level).label} level.")
     before = _snapshot(m)
     m.level = level
     m.save()

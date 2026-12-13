@@ -71,8 +71,12 @@ def staff_me(request):
     )
 
 
+class ProgramRef(CodeName):
+    has_levels: bool
+
+
 class LookupsOut(Schema):
-    programs: list[CodeName]
+    programs: list[ProgramRef]
     levels: list[CodeName]
     roles: list[CodeName]
     channels: list[CodeName]
@@ -82,7 +86,7 @@ class LookupsOut(Schema):
 @router.get("/lookups", response=LookupsOut, summary="Choices for the portal's forms")
 def lookups(request):
     return LookupsOut(
-        programs=[CodeName(code=p.code, name=p.name) for p in Program.objects.order_by("code")],
+        programs=[ProgramRef(code=p.code, name=p.name, has_levels=p.has_levels) for p in Program.objects.order_by("code")],
         levels=[CodeName(code=v, name=n) for v, n in Level.choices],
         roles=[CodeName(code=r.code, name=r.name) for r in Role.objects.all()],
         channels=[CodeName(code=c.code, name=c.name) for c in Channel.objects.all()],
