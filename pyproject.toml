@@ -8,6 +8,7 @@ dependencies = [
     "django-allauth[headless-spec,socialaccount]==65.23.1",
     "django-environ>=0.14.0",
     "django-ninja>=1.8.0",
+    "gunicorn>=23",
     "markdownify>=1.2.4",
     "phonenumbers>=9.0.45",
     "psycopg[binary,pool]>=3.3.9",
