@@ -90,6 +90,9 @@ if env.bool("DATABASE_POOL", default=True):
     # Django's built-in psycopg connection pool (requires CONN_MAX_AGE = 0).
     DATABASES["default"]["CONN_MAX_AGE"] = 0
     DATABASES["default"].setdefault("OPTIONS", {})["pool"] = True
+    # Neon closes connections when it goes to sleep: check each one before use,
+    # so the first requests after a quiet spell don't fail.
+    DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"  # third-party apps only; ours use UUIDv7
 
