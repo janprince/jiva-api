@@ -1,7 +1,8 @@
 """
-What is edited together with a lesson, a practice or a piece of content: its
-videos, the practices taught in it, its topics. The portal sends them in the
-same request as the record, so everything is saved or nothing is.
+What is edited together with a lesson, a practice, a piece of content or a
+campaign: its videos, the practices taught in it, its topics, its photos. The
+portal sends them in the same request as the record, so everything is saved
+or nothing is.
 
 Each list replaces the one before it; leaving a field out changes nothing.
 """
@@ -14,7 +15,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from ninja import Field, Schema
 
-from apps.content.models import ContentItem, ContentMedia, ContentTag, Tag, Visibility
+from apps.content.models import Campaign, CampaignImage, ContentItem, ContentMedia, ContentTag, Tag, Visibility
 from apps.learning.models import Lesson, LessonMedia, LessonPractice, Practice
 from apps.media import metadata
 from apps.media.models import MediaAsset
@@ -106,8 +107,8 @@ def _once(ids: list, field: str) -> None:
         raise ValidationError({field: "The same one is listed twice."})
 
 
-def _found(model, ids: list, field: str, one: str) -> None:
-    if model.objects.filter(id__in=ids).count() != len(ids):
+def _found(rows, ids: list, field: str, one: str) -> None:
+    if rows.filter(id__in=ids).count() != len(ids):
         raise ValidationError({field: f"One of those {one} no longer exists."})
 
 
@@ -151,7 +152,7 @@ def _lesson_write(request, lesson: Lesson, data: dict) -> None:
         links = data["practices"]
         ids = [link["practice_id"] for link in links]
         _once(ids, "practices")
-        _found(Practice, ids, "practices", "practices")
+        _found(Practice.objects, ids, "practices", "practices")
         _replace_links(request, lesson, [
             LessonPractice(lesson=lesson, practice_id=link["practice_id"], starts_at_sec=link["starts_at_sec"], position=n)
             for n, link in enumerate(links)
@@ -227,7 +228,7 @@ def _practice_write(request, practice: Practice, data: dict) -> None:
     if data.get("lessons") is not None:
         ids = [link["lesson_id"] for link in data["lessons"]]
         _once(ids, "lessons")
-        _found(Lesson, ids, "lessons", "lessons")
+        _found(Lesson.objects, ids, "lessons", "lessons")
         # Each lesson keeps its own order; a new practice goes to its end.
         order = dict(practice.lesson_practices.values_list("lesson_id", "position"))
         last = dict(LessonPractice.objects.filter(lesson_id__in=ids).values_list("lesson_id")
@@ -286,7 +287,7 @@ def _content_write(request, item: ContentItem, data: dict) -> None:
     if data.get("tag_ids") is not None:
         wanted = data["tag_ids"]
         _once(wanted, "tag_ids")
-        _found(Tag, wanted, "tag_ids", "topics")
+        _found(Tag.objects, wanted, "tag_ids", "topics")
         had = set(item.content_tags.values_list("tag_id", flat=True))
         if had != set(wanted):
             item.content_tags.exclude(tag_id__in=wanted).delete()
@@ -307,4 +308,40 @@ CONTENT_ITEM = Attached(
     inputs={"video": (VideoIn | None, None), "tag_ids": (list[UUID] | None, None)},
     outputs={"video": (VideoOut | None, ...), "tags": (list[TagRef], ...)},
     write=_content_write, read=_content_read,
+)
+
+
+# --- Campaigns ----------------------------------------------------------------------------
+
+
+class GalleryImageOut(Schema):
+    id: UUID = Field(..., description="The photo's media id.")
+    title: str
+    thumbnail: str
+
+
+def _campaign_write(request, campaign: Campaign, data: dict) -> None:
+    wanted = data.get("image_ids")
+    if wanted is None:
+        return
+    _once(wanted, "image_ids")
+    _found(MediaAsset.objects.filter(kind=MediaAsset.Kind.IMAGE), wanted, "image_ids", "photos")
+    had = list(campaign.images.values_list("image_id", flat=True))
+    if had == wanted:
+        return
+    campaign.images.all().delete()
+    CampaignImage.objects.bulk_create(CampaignImage(campaign=campaign, image_id=i, position=n) for n, i in enumerate(wanted))
+    audit.record(request, "campaign.gallery", campaign, before={"images": list(map(str, had))},
+                 after={"images": list(map(str, wanted))})
+
+
+def _campaign_read(campaign: Campaign) -> dict:
+    return {"gallery": [dict(id=i.image_id, title=i.image.title, thumbnail=i.image.thumbnail)
+                        for i in campaign.images.select_related("image")]}
+
+
+CAMPAIGN = Attached(
+    inputs={"image_ids": (list[UUID] | None, Field(None, description="The photo gallery, first to last."))},
+    outputs={"gallery": (list[GalleryImageOut], ...)},
+    write=_campaign_write, read=_campaign_read,
 )

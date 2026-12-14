@@ -35,7 +35,7 @@ from apps.content.models import TeachingTopic, Campaign, CampaignImage, ContentI
 from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, Practice
 from apps.media.models import MediaAsset
 from apps.office.models import DigitalResource, VolunteerOpportunity
-from apps.payments.models import Price
+from apps.payments.models import Currency, Order, Price
 from apps.staff import audit
 from apps.staff.permissions import Perm
 
@@ -123,13 +123,14 @@ def editable(
     prepare: Callable[[models.Model], None] | None = None,
     drafts_only_delete: bool = True,
     any_staff_reads: dict | None = None,
+    add_perms: tuple[Perm, ...] = (),
     extra: Attached | None = None,
 ) -> None:
     """Register list, get, create, edit and delete for `model` at `path`.
     `filters` maps query parameter names to model lookups. With
     `any_staff_reads`, every staff role may list and open those it matches;
-    `perms` still guard the rest and changes. `extra` is edited together with the record, and comes back
-    with one record but not in lists."""
+    `perms` still guard the rest and changes. `add_perms` may also create, but not change or delete. `extra`
+    is edited together with the record, and comes back with one record but not in lists."""
     In, Patch, Out = _schemas(model)
     Detail = Out
     if extra:
@@ -188,7 +189,7 @@ def editable(
 
     @router.post(path, response={201: Detail}, operation_id=f"staff_{name}_create", by_alias=True, summary=f"Create {name}")
     def create_(request, body: In):
-        require(request, *perms)
+        require(request, *perms, *add_perms)
         obj = model()
         data, more = split(body)
         _apply(obj, data)
@@ -243,6 +244,24 @@ def _check_content(item: ContentItem) -> None:
         raise ValidationError({"ends_at": "The end must come after the start."})
 
 
+def _check_event(event: Event) -> None:
+    if event.ends_at and event.ends_at < event.starts_at:
+        raise ValidationError({"ends_at": "The end must come after the start."})
+
+
+def _check_campaign(campaign: Campaign) -> None:
+    """A goal is measured in one currency, the one its gifts are counted in."""
+    if campaign.currency not in Currency.values:
+        raise ValidationError({"currency": f"Choose a currency: {', '.join(Currency.values)}."})
+    if campaign.type == Campaign.Type.ONGOING:
+        campaign.goal_amount_minor = 0
+    elif not campaign.goal_amount_minor and campaign.status == Campaign.Status.ACTIVE:
+        raise ValidationError({"goal_amount_minor": "Add the amount to raise, or choose an ongoing campaign."})
+    was = Campaign.objects.filter(pk=campaign.pk).values_list("currency", flat=True).first()
+    if was and was != campaign.currency and Order.objects.filter(campaign=campaign, currency=was, paid_at__isnull=False).exists():
+        raise ValidationError({"currency": f"People have already given in {was}, so the goal stays in {was}."})
+
+
 def _validate_practice(practice: Practice) -> None:
     if practice.status == Practice.Status.PUBLISHED and not practice.instructions.strip():
         raise ValidationError({"instructions": "Add instructions before publishing the practice."})
@@ -270,8 +289,10 @@ editable("/practices", Practice, perms=LEARNING, filters={"status": "status"}, s
 editable("/lesson-practices", LessonPractice, perms=LEARNING, filters={"lesson_id": "lesson_id", "practice_id": "practice_id"},
          ordering=("lesson_id", "position"), drafts_only_delete=False)
 
-# Media, shared by learning and content
-editable("/media", MediaAsset, perms=(Perm.LEARNING, Perm.CONTENT),
+# Media, shared by learning and content. Those who only edit events or
+# campaigns may add photos and choose from the ones there are.
+editable("/media", MediaAsset, perms=(Perm.LEARNING, Perm.CONTENT), any_staff_reads={"kind": "IMAGE"},
+         add_perms=(Perm.EVENTS, Perm.CAMPAIGNS),
          filters={"kind": "kind", "provider": "provider", "provider_id": "provider_id", "status": "status", "ids": "id__in"},
          search=("title", "provider_id"), drafts_only_delete=False)
 
@@ -291,9 +312,9 @@ editable("/site-blocks", SiteBlock, perms=CONTENT, filters={"site": "site", "kin
 
 # Events, campaigns, centres
 editable("/events", Event, perms=(Perm.EVENTS,), filters={"status": "status", "centre_id": "centre_id"},
-         search=("title", "slug", "location"), ordering=("-starts_at",))
+         search=("title", "slug", "location"), ordering=("-starts_at",), prepare=_check_event)
 editable("/campaigns", Campaign, perms=(Perm.CAMPAIGNS,), filters={"status": "status", "type": "type"},
-         search=("title", "slug"), ordering=("position", "-created_at"))
+         search=("title", "slug"), ordering=("position", "-created_at"), prepare=_check_campaign, extra=attached.CAMPAIGN)
 # Membership prices. A price that orders use cannot be deleted: switch it off
 # (is_active) and add the new one.
 editable("/prices", Price, perms=(Perm.PAYMENTS,), filters={"program": "program__code", "currency": "currency"},

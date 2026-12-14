@@ -184,13 +184,18 @@ def test_staff_check_a_waiting_order_and_see_failed_webhooks(client, admin, pays
     staff = admin()
     r = checkout(client, {"purpose": "DONATION", "amount_minor": 5_000})
     order = Order.objects.get(reference=r.json()["reference"])
+    check = f"/v1/staff/orders/{order.id}/check"
+    assert client.post(check, **staff).json()["status"] == "PENDING"  # not paid yet
+    paystack.down = True  # silence is not "not paid"
+    silent = client.post(check, **staff)
+    assert silent.status_code == 503 and "could not be asked" in silent.json()["detail"]
+    paystack.down = False
     paystack.paid(order)
-    checked = client.post(f"/v1/staff/orders/{order.id}/check", **staff).json()
-    assert checked["status"] == "PAID"
+    assert client.post(check, **staff).json()["status"] == "PAID"
 
     paystack.webhook(client, paystack.paid(order, amount=1) | {"id": 99})
     failed = client.get("/v1/staff/webhook-events?failed=true", **staff).json()
-    assert failed["total"] == 1 and "expected GHS 5000" in failed["items"][0]["error"]
+    assert failed["total"] == 1 and "expected GHS 50.00" in failed["items"][0]["error"]
 
 
 def test_staff_edit_prices(client, admin):

@@ -226,7 +226,7 @@ def test_a_mismatched_webhook_is_kept_with_its_error_for_staff(paystack, client,
     order = membership_order(person)
     data = paystack.paid(order, amount=100)
     assert paystack.webhook(client, data).status_code == 200
-    assert "expected GHS 300000" in WebhookEvent.objects.get().error
+    assert "expected GHS 3,000.00" in WebhookEvent.objects.get().error
     assert Order.objects.get(pk=order.pk).status == "PENDING"
 
 

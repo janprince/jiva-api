@@ -4,7 +4,7 @@ that may see it; money is grouped by currency."""
 
 from datetime import timedelta
 
-from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import TruncWeek
 from django.utils import timezone
 from ninja import Router, Schema
@@ -12,7 +12,8 @@ from ninja import Router, Schema
 from apps.identity.models import Account
 from apps.learning.models import Course, Lesson, LessonMedia, LessonProgress
 from apps.memberships.models import AccessRequest, Membership, Program
-from apps.payments.models import Purpose, Transaction
+from apps.payments import services as payments
+from apps.payments.models import Order, Purpose
 from apps.staff.permissions import Perm
 
 router = Router(tags=["staff: overview"])
@@ -99,15 +100,13 @@ def _students(staff, now) -> Students:
         access_requests_pending=AccessRequest.objects.filter(status=AccessRequest.Status.PENDING).count())
 
 
-def _money(qs) -> list[Money]:
-    return [Money(currency=r["currency"], amount_minor=r["total"])
-            for r in qs.values("currency").annotate(total=Sum("amount_minor")).order_by("currency")]
+def _money(orders) -> list[Money]:
+    return [Money(currency=m["currency"], amount_minor=m["amount_minor"]) for m in payments.received(orders)]
 
 
 def _revenue(now) -> Revenue:
-    paid = Transaction.objects.filter(order__purpose=Purpose.MEMBERSHIP, order__program__code=Program.INNER_SPACE,
-                                      status__in=[Transaction.Status.SUCCEEDED, Transaction.Status.PARTLY_REFUNDED])
-    return Revenue(all_time=_money(paid), last_30_days=_money(paid.filter(verified_at__gte=now - timedelta(days=30))))
+    paid = Order.objects.filter(purpose=Purpose.MEMBERSHIP, program__code=Program.INNER_SPACE)
+    return Revenue(all_time=_money(paid), last_30_days=_money(paid.filter(paid_at__gte=now - timedelta(days=30))))
 
 
 def _learning(now) -> Learning:

@@ -1,9 +1,11 @@
 """
-What the course and content editors need besides the plain records: how each
-course stands, its lessons in order, and who writes for the websites.
+What the editors need besides the plain records: how each course stands, its
+lessons in order, who writes for the websites, how many answered an event and
+what a campaign has raised.
 """
 
 from collections import defaultdict
+from datetime import datetime
 from uuid import UUID
 
 from django.db import transaction
@@ -12,8 +14,9 @@ from django.shortcuts import get_object_or_404
 from ninja import Field, Router, Schema, Status
 from ninja.errors import HttpError
 
-from apps.content.models import ContentItem
+from apps.content.models import Campaign, ContentItem, Event, EventRsvp
 from apps.learning.models import Course, Lesson, LessonMedia
+from apps.payments import services as payments
 from apps.people.models import Person
 from apps.staff import audit
 from apps.staff.permissions import Perm
@@ -190,3 +193,65 @@ def add_author(request, body: AuthorIn):
         person.save()
         audit.record(request, "author.create", person, after=audit.snapshot(person))
     return Status(201, _author_out(person))
+
+
+# --- Events and campaigns -----------------------------------------------------------------
+
+
+class EventSummary(Schema):
+    id: UUID
+    title: str
+    status: str
+    starts_at: datetime
+    ends_at: datetime | None
+    location: str
+    centre: str | None
+    cover: str | None
+    capacity: int | None
+    going: int
+    interested: int
+
+
+@router.get("/event-summaries", response=list[EventSummary], summary="Every event and how many answered, latest first")
+def event_summaries(request):
+    require(request, Perm.EVENTS)
+    answered = lambda status: Count("rsvps", filter=Q(rsvps__status=status))  # noqa: E731
+    events = (Event.objects.select_related("centre", "cover").order_by("-starts_at", "title")
+              .annotate(going=answered(EventRsvp.Status.GOING), interested=answered(EventRsvp.Status.INTERESTED)))
+    return [
+        EventSummary(
+            id=e.id, title=e.title, status=e.status, starts_at=e.starts_at, ends_at=e.ends_at, location=e.location,
+            centre=e.centre.name if e.centre else None, cover=e.cover.thumbnail or None if e.cover else None,
+            capacity=e.capacity, going=e.going, interested=e.interested,
+        )
+        for e in events
+    ]
+
+
+class CampaignSummary(Schema):
+    id: UUID
+    title: str
+    type: str
+    status: str
+    cover: str | None
+    goal_amount_minor: int
+    currency: str
+    raised_minor: int = Field(..., description="In the campaign's currency, less refunds.")
+    gifts: int
+    donors: int = Field(..., description="Each counted once.")
+
+
+@router.get("/campaign-summaries", response=list[CampaignSummary], summary="Every campaign and what it has raised")
+def campaign_summaries(request):
+    """In the order the website shows them."""
+    require(request, Perm.CAMPAIGNS)
+    campaigns = list(Campaign.objects.select_related("cover").order_by("position", "-created_at"))
+    totals = payments.campaign_totals(campaigns)
+    rows = []
+    for c in campaigns:
+        raised, gifts, donors = totals.get(c.id, (0, 0, 0))
+        rows.append(CampaignSummary(
+            id=c.id, title=c.title, type=c.type, status=c.status, cover=c.cover.thumbnail or None if c.cover else None,
+            goal_amount_minor=c.goal_amount_minor, currency=c.currency, raised_minor=raised, gifts=gifts, donors=donors,
+        ))
+    return rows

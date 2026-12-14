@@ -75,6 +75,17 @@ class Buyer:
 
 
 @dataclass
+class Terms:
+    """What the office gives for a membership payment when staff choose it
+    themselves, instead of what the price says."""
+
+    level: str | None = None
+    expires_at: datetime | None = None
+    months: int | None = None
+    note: str = ""
+
+
+@dataclass
 class Donor:
     name: str = ""
     email: str = ""
@@ -239,7 +250,7 @@ def start_checkout(order: Order, return_url: str) -> providers.Checkout:
 # --- Confirming ------------------------------------------------------------------------
 
 
-def confirm(payment: ProviderPayment, *, recorded_by: Account | None = None) -> Order:
+def confirm(payment: ProviderPayment, *, recorded_by: Account | None = None, terms: Terms | None = None) -> Order:
     """Record a payment the provider (or the office) confirmed and give what
     was bought. Safe to call any number of times for the same payment."""
     with transaction.atomic():
@@ -250,8 +261,8 @@ def confirm(payment: ProviderPayment, *, recorded_by: Account | None = None) -> 
             raise PaymentMismatch(f"{order.reference}: paid through {payment.provider}, expected {order.provider}")
         if (payment.amount_minor, payment.currency) != (order.amount_minor, order.currency):
             raise PaymentMismatch(
-                f"{order.reference}: paid {payment.currency} {payment.amount_minor}, "
-                f"expected {order.currency} {order.amount_minor}"
+                f"{order.reference}: paid {payment.currency} {payment.amount_minor / 100:,.2f}, "
+                f"expected {order.currency} {order.amount_minor / 100:,.2f}"
             )
         if order.status in (Status.PAID, Status.REFUNDED):
             raise PaymentMismatch(f"{order.reference} was already paid; this second payment needs a refund")
@@ -264,7 +275,7 @@ def confirm(payment: ProviderPayment, *, recorded_by: Account | None = None) -> 
         order.status, order.paid_at = Status.PAID, payment.paid_at or timezone.now()
         order.save(update_fields=["status", "paid_at", "updated_at"])
         _claim_for_buyer(order)
-        _fulfil(order, txn, recorded_by)
+        _fulfil(order, txn, recorded_by, terms)
         return order
 
 
@@ -314,9 +325,13 @@ def take_checkout_key(order: Order, key: str) -> Account | None:
     return account
 
 
-def _fulfil(order: Order, txn: Transaction, actor: Account | None) -> None:
+def _fulfil(order: Order, txn: Transaction, actor: Account | None, terms: Terms | None = None) -> None:
     if order.purpose != Purpose.MEMBERSHIP or order.person is None:
         return  # gifts give nothing but thanks
+    if terms:
+        memberships.grant(order.person, order.program.code, source=Membership.Source.OFFICE, level=terms.level,
+                          expires_at=terms.expires_at, months=terms.months, actor=actor, note=terms.note, payment=txn)
+        return
     current = memberships.current_membership(order.person, order.program.code)
     if current and current.expires_at is None:
         return  # lifetime already; the payment is still recorded
@@ -350,15 +365,22 @@ def _settle(order: Order, payment: ProviderPayment) -> Order:
     return order
 
 
-def refresh_order(order: Order) -> Order:
+def refresh_order(order: Order, *, must_answer: bool = False) -> Order:
     """Ask the provider how a waiting order's payment went (the return trip,
-    or staff checking). A provider that cannot be reached leaves it waiting."""
+    or staff checking). A provider that cannot be reached leaves it waiting;
+    with `must_answer` it also raises PaymentUnavailable, so no one mistakes
+    silence for "not paid"."""
     if order.status != Status.PENDING or order.provider not in ONLINE_PROVIDERS:
         return order
     try:
         payment = providers.get(order.provider).fetch(order)
     except providers.ProviderError as e:
         logger.warning("Could not check %s with %s: %s", order.reference, order.provider, e)
+        if must_answer:
+            raise PaymentUnavailable(
+                f"{order.get_provider_display()} could not be asked just now, so we don’t know if this was paid. "
+                "Try again later, or look on its website."
+            ) from None
         return order
     if payment.status == "succeeded" and payment.reference != order.reference:
         logger.error("%s answered for %s about %s", order.provider, payment.reference, order.reference)
@@ -398,6 +420,21 @@ def handle_webhook(provider: str, body: bytes, headers) -> WebhookEvent:
 # --- Office ----------------------------------------------------------------------------
 
 
+def _check_receipt(provider: str, receipt_number: str, order: Order | None = None) -> None:
+    """A receipt number stands for one payment: typed twice, it is usually
+    the same money recorded twice."""
+    other = (Transaction.objects.filter(provider=provider, provider_ref=receipt_number)
+             .exclude(order=order).select_related("order").first())
+    if other:
+        raise CheckoutRefused(f"{receipt_number} is already recorded: {other.currency} {other.amount_minor / 100:,.2f}, "
+                              f"order {other.order.reference}. Check that it isn’t the same payment.")
+
+
+def _check_paid_at(paid_at: datetime | None) -> None:
+    if paid_at and paid_at > timezone.now() + timedelta(days=1):
+        raise CheckoutRefused("The payment date hasn’t come yet.")
+
+
 @transaction.atomic
 def record_office_payment(
     *,
@@ -408,6 +445,8 @@ def record_office_payment(
     currency: str,
     person: Person | None = None,
     price: Price | None = None,
+    program: Program | None = None,
+    terms: Terms | None = None,
     campaign: Campaign | None = None,
     receipt_number: str = "",
     paid_at: datetime | None = None,
@@ -415,10 +454,18 @@ def record_office_payment(
     donor: Donor | None = None,
 ) -> Order:
     """Money taken by the office (cash, Mobile Money to the office line, bank
-    transfer): an order and its transaction at once, then the same fulfilment."""
+    transfer): an order and its transaction at once, then the same fulfilment.
+    A membership is bought at a `price`, or given on the office's own `terms`
+    for a `program`."""
     if provider not in OFFICE_PROVIDERS:
         raise CheckoutRefused(f"The office records {', '.join(sorted(OFFICE_PROVIDERS))} payments only")
-    if purpose == Purpose.MEMBERSHIP:
+    receipt_number = receipt_number.strip()
+    _check_receipt(provider, receipt_number)
+    _check_paid_at(paid_at)
+    if purpose == Purpose.MEMBERSHIP and person and program and terms:
+        usual = Price.objects.filter(program=program).order_by("-is_active", "-created_at").first()
+        recipient = usual.recipient if usual else Recipient.FOUNDATION
+    elif purpose == Purpose.MEMBERSHIP:
         if person is None or price is None:
             raise CheckoutRefused("A membership payment needs the person and the price paid")
         recipient, program = price.recipient, price.program
@@ -441,11 +488,77 @@ def record_office_payment(
     return confirm(
         ProviderPayment(
             provider=provider, reference=order.reference, status="succeeded",
-            provider_ref=receipt_number.strip() or order.reference, amount_minor=amount_minor, currency=currency,
+            provider_ref=receipt_number or order.reference, amount_minor=amount_minor, currency=currency,
             paid_at=paid_at, channel=provider.lower(),
         ),
-        recorded_by=staff,
+        recorded_by=staff, terms=terms,
     )
+
+
+# What the office may put right on a payment it recorded itself. Money that
+# came through Paystack or Stripe is what they say it is.
+MONEY_FIELDS = {"provider", "amount_minor", "currency", "paid_at", "receipt_number"}
+
+
+def _office_transaction(order: Order) -> Transaction:
+    """The payment behind an order the office recorded, while it may still be
+    put right."""
+    if order.provider not in OFFICE_PROVIDERS:
+        raise CheckoutRefused("This was paid online, so its amount, date and reference stay as the provider gave them.")
+    txn = order.transactions.select_for_update().first()
+    if txn is None or order.status != Status.PAID or txn.refunds.exists():
+        raise CheckoutRefused("Only a payment that was received and not refunded can be corrected.")
+    return txn
+
+
+@transaction.atomic
+def correct_order(order: Order, changes: dict) -> Order:
+    """Put right what was typed wrongly. `changes` may hold MONEY_FIELDS (only
+    for payments the office recorded), `note`, `campaign`, and `donor` (a dict
+    of DonationDetail fields). Never changes a membership."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    gift = order.purpose in (Purpose.DONATION, Purpose.OFFERING)
+    if changes.get("campaign") and order.purpose != Purpose.DONATION:
+        raise CheckoutRefused("Only donations belong to a campaign.")
+    if changes.get("donor") and not gift:
+        raise CheckoutRefused("Only gifts have a donor.")
+    if MONEY_FIELDS & changes.keys():
+        txn = _office_transaction(order)
+        provider = changes.get("provider", order.provider)
+        if provider not in OFFICE_PROVIDERS:
+            raise CheckoutRefused(f"The office records {', '.join(sorted(OFFICE_PROVIDERS))} payments only")
+        reference = (changes.get("receipt_number", txn.provider_ref) or "").strip() or order.reference
+        _check_receipt(provider, reference, order)
+        _check_paid_at(changes.get("paid_at"))
+        order.provider = txn.provider = provider
+        order.amount_minor = txn.amount_minor = changes.get("amount_minor", order.amount_minor)
+        order.currency = txn.currency = changes.get("currency", order.currency)
+        order.paid_at = changes.get("paid_at") or order.paid_at
+        txn.provider_ref, txn.channel = reference, provider.lower()
+        txn.full_clean()
+        txn.save()
+    if "note" in changes:
+        order.note = changes["note"]
+    if "campaign" in changes:
+        order.campaign = changes["campaign"]
+    order.full_clean()
+    order.save()
+    if changes.get("donor"):
+        DonationDetail.objects.update_or_create(order=order, defaults=changes["donor"])
+    return order
+
+
+@transaction.atomic
+def remove_office_payment(order: Order) -> None:
+    """Take out a payment the office recorded by mistake (the wrong person,
+    the same money twice). Money that was really received and given back is a
+    refund instead, and a payment that gave a membership stays in its history."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    txn = _office_transaction(order)
+    if txn.membership_events.exists():
+        raise CheckoutRefused("This payment is part of a membership’s history. Correct it, or record a refund instead.")
+    txn.delete()
+    order.delete()
 
 
 @transaction.atomic
@@ -470,6 +583,20 @@ def record_refund(txn: Transaction, *, amount_minor: int, reason: str, staff: Ac
 
 
 # --- Totals ----------------------------------------------------------------------------
+
+
+def received(orders) -> list[dict]:
+    """Money received for `orders` (a queryset), per currency and less
+    refunds: [{currency, amount_minor, count}]. Currencies are never added
+    together; an order refunded in full is not counted."""
+    ids = orders.order_by().values("pk")
+    refunded = dict(Refund.objects.filter(status=Refund.Status.DONE, transaction__order__in=ids)
+                    .values_list("transaction__currency").annotate(total=Sum("amount_minor")))
+    rows = (Transaction.objects.filter(order__in=ids).order_by().values("currency")
+            .annotate(total=Sum("amount_minor"),
+                      n=Count("order_id", distinct=True, filter=~Q(status=Transaction.Status.REFUNDED))))
+    return sorted(({"currency": r["currency"], "amount_minor": r["total"] - refunded.get(r["currency"], 0), "count": r["n"]}
+                   for r in rows if r["n"]), key=lambda r: r["currency"])
 
 
 def campaign_totals(campaigns) -> dict:

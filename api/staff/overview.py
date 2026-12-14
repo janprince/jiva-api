@@ -3,14 +3,15 @@ Each section appears only for roles that may act on it."""
 
 from datetime import timedelta
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q
 from django.utils import timezone
 from ninja import Router, Schema
 
 from apps.content.models import ContentItem, Event
 from apps.memberships.models import AccessRequest
 from apps.office.models import Consultation, Request, RequestStatus
-from apps.payments.models import Transaction
+from apps.payments import services as payments
+from apps.payments.models import Order
 from apps.staff.permissions import Perm
 
 router = Router(tags=["staff: overview"])
@@ -54,9 +55,7 @@ def overview(request):
     if s.has(Perm.PEOPLE_VIEW):
         out.people = s.people(Perm.PEOPLE_VIEW).count()
     if s.has(Perm.PAYMENTS):
-        rows = (Transaction.objects.filter(status=Transaction.Status.SUCCEEDED, verified_at__gte=now - timedelta(days=30))
-                .values("currency").annotate(amount=Sum("amount_minor"), n=Count("id")).order_by("currency"))
-        out.received_30_days = [Money(currency=r["currency"], amount_minor=r["amount"], count=r["n"]) for r in rows]
+        out.received_30_days = [Money(**m) for m in payments.received(Order.objects.filter(paid_at__gte=now - timedelta(days=30)))]
     if s.has(Perm.EVENTS):
         out.upcoming_events = Event.objects.filter(starts_at__gte=now, status="PUBLISHED").count()
     if s.has(Perm.CONTENT):

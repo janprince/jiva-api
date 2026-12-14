@@ -31,6 +31,8 @@ from apps.core.models import PublishStatus
 from apps.learning.models import Lesson, LessonProgress
 from apps.memberships import services as memberships
 from apps.memberships.models import Membership, MembershipEvent, Program
+from apps.payments import services as payments
+from apps.payments.models import Purpose
 from apps.people import removal
 from apps.people.models import CareRecord, ContactPoint, Person
 from apps.people.normalize import normalize_email, normalize_phone
@@ -187,12 +189,21 @@ class AffiliationIn(Schema):
     is_primary: bool = False
 
 
+class GrantPaymentIn(Schema):
+    provider: str = Field(..., description="CASH, MOMO or BANK")
+    amount_minor: int = Field(..., gt=0)
+    currency: str = "GHS"
+    receipt_number: str = Field("", max_length=255)
+    paid_at: datetime | None = None
+
+
 class GrantIn(Schema):
     level: Literal["BEGINNER", "INTERMEDIATE", "ADVANCED"] | None = None
     expires_at: datetime | None = Field(None, description="Empty, with no months either: never expires.")
     months: int | None = Field(None, ge=1, le=120, description="Instead of expires_at: months added to the current end "
                                                               "while it is running, otherwise counted from now.")
     note: str = Field("", max_length=2000)
+    payment: GrantPaymentIn | None = Field(None, description="What they paid at the office for it, if anything.")
 
 
 class NoteIn(Schema):
@@ -213,6 +224,13 @@ class CourseProgressOut(Schema):
     last_at: datetime
 
 
+class EventPaymentOut(Schema):
+    order_id: UUID
+    amount_minor: int
+    currency: str
+    provider: str
+
+
 class MembershipEventOut(Schema):
     at: datetime
     type: str
@@ -220,6 +238,7 @@ class MembershipEventOut(Schema):
     after: dict | None
     actor_name: str | None
     note: str
+    payment: EventPaymentOut | None = Field(None, description="What was paid for it. Only for staff who see payments.")
 
 
 # --- Helpers -------------------------------------------------------------------------
@@ -622,7 +641,7 @@ def _membership_change(request, person_id: UUID, program: str, action: str, chan
         before = audit.snapshot(Membership.objects.filter(person=person, program__code=program).first())
         try:
             m = change(person)
-        except memberships.MembershipError as e:
+        except (memberships.MembershipError, payments.CheckoutRefused) as e:
             raise HttpError(409, str(e)) from None
         audit.record(request, f"membership.{action}", m, before=before, after=audit.snapshot(m))
     return _person_out(request, person)
@@ -631,15 +650,28 @@ def _membership_change(request, person_id: UUID, program: str, action: str, chan
 @router.post("/people/{person_id}/memberships/{program}/grant", response=PersonOut, summary="Grant or renew a membership")
 def grant_membership(request, person_id: UUID, program: str, body: GrantIn):
     """A renewal keeps the Inner Space level unless a new one is given. With
-    neither `expires_at` nor `months` it never expires."""
+    neither `expires_at` nor `months` it never expires. With `payment`, what
+    they paid the office is recorded too, as the payment behind it."""
     if body.expires_at and body.months:
         raise HttpError(422, "Send months or expires_at, not both.")
     if body.expires_at and body.expires_at <= timezone.now():
         raise HttpError(422, "Choose an end date that hasn’t passed.")
-    return _membership_change(request, person_id, program, "grant", lambda person: memberships.grant(
-        person, program, source=Membership.Source.OFFICE, actor=request.user,
-        level=body.level, expires_at=body.expires_at, months=body.months, note=body.note.strip(),
-    ))
+    terms = dict(level=body.level, expires_at=body.expires_at, months=body.months, note=body.note.strip())
+    paid = body.payment
+    if paid is None:
+        return _membership_change(request, person_id, program, "grant", lambda person: memberships.grant(
+            person, program, source=Membership.Source.OFFICE, actor=request.user, **terms))
+    require(request, Perm.PAYMENTS)
+
+    def grant_paid(person):
+        order = payments.record_office_payment(
+            staff=request.user, purpose=Purpose.MEMBERSHIP, person=person, program=Program.objects.get(code=program),
+            terms=payments.Terms(**terms), provider=paid.provider, amount_minor=paid.amount_minor,
+            currency=paid.currency, receipt_number=paid.receipt_number, paid_at=paid.paid_at)
+        audit.record(request, "order.record_payment", order, after=audit.snapshot(order))
+        return Membership.objects.get(person=person, program__code=program)
+
+    return _membership_change(request, person_id, program, "grant", grant_paid)
 
 
 @router.post("/people/{person_id}/memberships/{program}/revoke", response=PersonOut, summary="End a membership now")
@@ -661,6 +693,9 @@ def change_level(request, person_id: UUID, program: str, body: LevelIn):
 def membership_history(request, person_id: UUID, program: str):
     person = _person(request, person_id, Perm.PEOPLE_VIEW)
     events = MembershipEvent.objects.filter(membership__person=person, membership__program__code=program) \
-        .select_related("actor__person").order_by("created_at")
+        .select_related("actor__person", "transaction").order_by("created_at")
+    money = request.staff.has(Perm.PAYMENTS)
     return [MembershipEventOut(at=e.created_at, type=e.type, before=e.before, after=e.after,
-                               actor_name=e.actor.person.name if e.actor else None, note=e.note) for e in events]
+                               actor_name=e.actor.person.name if e.actor else None, note=e.note,
+                               payment=EventPaymentOut.from_orm(e.transaction) if money and e.transaction else None)
+            for e in events]
