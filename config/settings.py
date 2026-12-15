@@ -8,6 +8,12 @@ Every value that differs between machines comes from the environment (or a local
 from pathlib import Path
 
 import environ
+
+# allauth's JWT key loader calls cryptography.hazmat.primitives.serialization
+# without importing that submodule. Without this import, a server with a real
+# JWT_PRIVATE_KEY (staging, production) fails every sign-in with a 500; only
+# the development key below happened to import it.
+from cryptography.hazmat.primitives import serialization
 from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -212,7 +218,6 @@ if not HEADLESS_JWT_PRIVATE_KEY:
         raise ImproperlyConfigured("Set JWT_PRIVATE_KEY (an RSA private key in PEM format).")
     # Development and tests only: a fresh key on every start, so issued tokens
     # stop working when the server restarts.
-    from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     HEADLESS_JWT_PRIVATE_KEY = (
