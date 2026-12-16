@@ -169,6 +169,32 @@ def test_site_blocks(client):
     assert client.get(f"{URL}/site-blocks", {"site": "NOWHERE"}).status_code == 422
 
 
+def test_files_in_our_storage_come_with_a_link(client, auth, items):
+    from apps.content.models import ContentMedia
+    from apps.media.models import MediaAsset
+
+    def add(item, key, private, role="TRANSLATION", kind="AUDIO"):
+        asset = MediaAsset.objects.create(kind=kind, provider="R2", storage_key=key, is_private=private)
+        ContentMedia.objects.create(content_item=item, media_asset=asset, role=role, position=1)
+
+    add(items["public"], "audio/talk.mp3", private=False)
+    add(items["public"], "docs/sheet.pdf", private=False, role="ATTACHMENT", kind="DOCUMENT")
+    media = client.get(f"{URL}/channels/MASTER/items/public-talk").json()["media"]
+    assert [m["url"] for m in media] == [
+        None,  # YouTube: played by its id
+        "https://images.example.org/audio/talk.mp3",
+        "https://images.example.org/docs/sheet.pdf",
+    ]
+
+    add(items["signed_in"], "audio/members.mp3", private=True)
+    assert "audio/members.mp3" not in client.get(f"{URL}/items").content.decode()  # never in feeds
+    assert client.get(f"{URL}/channels/MASTER/items/for-the-signed-in").status_code == 403
+    media = client.get(f"{URL}/channels/MASTER/items/for-the-signed-in", **auth).json()["media"]
+    signed = media[-1]["url"]
+    assert signed.startswith("https://account.r2.cloudflarestorage.com/jiva-private/audio/members.mp3?")
+    assert "X-Amz-Expires=3600" in signed
+
+
 def test_a_campaign_shows_its_gallery_and_donors(client):
     from apps.content.models import CampaignImage
     from apps.media.models import MediaAsset

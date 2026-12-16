@@ -44,6 +44,20 @@ def _image(asset) -> str | None:
     return (asset.thumbnail or None) if asset else None
 
 
+def _file_url(asset) -> str | None:
+    """A file in our own storage: a link that expires for a members-only file,
+    the public address otherwise. None for YouTube and Vimeo, or when storage
+    is not set up. Call only after access was checked."""
+    if asset is None or asset.provider != asset.Provider.R2 or not asset.storage_key:
+        return None
+    try:
+        if asset.is_private:
+            return storage.download_url(asset.storage_key, expires=60 * 60)
+        return storage.public_url(asset.storage_key) if settings.R2_PUBLIC_URL else None
+    except storage.StorageError:
+        return None
+
+
 # --- Schemas ---------------------------------------------------------------------
 
 
@@ -93,6 +107,8 @@ class MediaOut(Schema):
     title: str
     provider: str
     provider_id: str
+    url: str | None = Field(description="A file in our own storage (provider R2): plays or downloads directly. "
+                                        "A members-only file's link stops working after an hour.")
     duration_sec: int | None
     thumbnail: str | None
 
@@ -281,7 +297,8 @@ def get_item(request, channel: str, slug: str):
         media=[
             MediaOut(role=m.role, kind=m.media_asset.kind, language=m.media_asset.language, title=m.media_asset.title,
                      provider=m.media_asset.provider, provider_id=m.media_asset.provider_id,
-                     duration_sec=m.media_asset.duration_sec, thumbnail=_image(m.media_asset))
+                     url=_file_url(m.media_asset), duration_sec=m.media_asset.duration_sec,
+                     thumbnail=_image(m.media_asset))
             for m in item.media.all()
         ],
     )
@@ -513,18 +530,6 @@ def _share_excerpt(i: Inspiration) -> str:
     return excerpt
 
 
-def _audio_url(asset) -> str | None:
-    """A reading in our own storage. Videos (YouTube, Vimeo) are not played here."""
-    if asset is None or asset.provider != asset.Provider.R2 or not asset.storage_key:
-        return None
-    try:
-        if asset.is_private:
-            return storage.download_url(asset.storage_key, expires=60 * 60)
-        return storage.public_url(asset.storage_key) if settings.R2_PUBLIC_URL else None
-    except storage.StorageError:
-        return None
-
-
 def _inspiration_out(i: Inspiration) -> dict:
     related = i.related_item
     return dict(
@@ -573,7 +578,7 @@ def get_inspiration(request, identifier: str):
     around = [i for i in (inspiration, previous, following, *more) if i is not None]
     saved = services.saved_inspiration_ids(viewer, around)
     audio = inspiration.audio
-    audio_url = _audio_url(audio)
+    audio_url = _file_url(audio)  # YouTube and Vimeo readings are not offered
     return dict(
         _inspiration_out(inspiration),
         body=inspiration.body, reading_time_minutes=_reading_minutes(inspiration),
