@@ -2,6 +2,7 @@ import logging
 
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
@@ -27,7 +28,24 @@ class AccountAdapter(DefaultAccountAdapter):
         )
         return super().save_user(request, user, form, commit=commit)
 
+    # --- Fixed code (staging only, see settings.AUTH_FIXED_CODE) ---------------
+
+    def generate_login_code(self) -> str:
+        return settings.AUTH_FIXED_CODE or super().generate_login_code()
+
+    def generate_email_verification_code(self) -> str:
+        return settings.AUTH_FIXED_CODE or super().generate_email_verification_code()
+
+    def generate_password_reset_code(self) -> str:
+        return settings.AUTH_FIXED_CODE or super().generate_password_reset_code()
+
+    def generate_phone_verification_code(self, *, user, phone) -> str:
+        return settings.AUTH_FIXED_CODE or super().generate_phone_verification_code(user=user, phone=phone)
+
     def send_mail(self, template_prefix, email, context):
+        if settings.AUTH_FIXED_CODE:
+            log.info("Not sending %s: AUTH_FIXED_CODE is set", template_prefix)
+            return
         user = context.get("user")
         person = getattr(user, "person", None) if user is not None else None
         context = {**mail.context(name=person.given_name if person else ""), **context}
@@ -61,6 +79,9 @@ class AccountAdapter(DefaultAccountAdapter):
         return contacts.account_by_phone(phone)
 
     def send_verification_code_sms(self, user, phone, code, **kwargs):
+        if settings.AUTH_FIXED_CODE:
+            log.info("Not sending the verification SMS: AUTH_FIXED_CODE is set")
+            return
         try:
             send_sms(phone, f"Your code is {code}. It expires in 10 minutes; don't share it.")
         except Exception:  # a failed text must not become a 500: they can ask for the code again

@@ -156,6 +156,14 @@ ALLAUTH_USER_CODE_FORMAT = {"numeric": True, "length": 6, "dashed": False}
 # an explanatory email instead.
 ACCOUNT_PREVENT_ENUMERATION = True
 ACCOUNT_EMAIL_SUBJECT_PREFIX = ""
+# Staging only: every code is this value and no code email or text is sent, so
+# the apps can be tested without an email provider. Never set it in production.
+AUTH_FIXED_CODE = env("AUTH_FIXED_CODE", default="")
+if AUTH_FIXED_CODE:
+    if not (len(AUTH_FIXED_CODE) == 6 and AUTH_FIXED_CODE.isdigit()):
+        raise ImproperlyConfigured("AUTH_FIXED_CODE must be 6 digits, like every code.")
+    if env("RAILWAY_ENVIRONMENT_NAME", default="") == "production":
+        raise ImproperlyConfigured("AUTH_FIXED_CODE must not be set in production.")
 # One code per minute per address, as in production.
 ACCOUNT_RATE_LIMITS = {"request_login_code": "20/m/ip,1/m/key", "confirm_email": "1/m/key"}
 ACCOUNT_UNIQUE_EMAIL = True
