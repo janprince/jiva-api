@@ -69,9 +69,16 @@ def _load_settings(**extra) -> subprocess.CompletedProcess:
     )
 
 
-def test_production_refuses_a_fixed_code():
-    result = _load_settings(AUTH_FIXED_CODE="123456", RAILWAY_ENVIRONMENT_NAME="production")
-    assert result.returncode != 0 and "must not be set in production" in result.stderr
+def test_a_fixed_code_is_refused_outside_railway_staging():
+    # Production runs on another server, which never sets RAILWAY_ENVIRONMENT_NAME.
+    for name in ("", "production"):
+        result = _load_settings(AUTH_FIXED_CODE="123456", RAILWAY_ENVIRONMENT_NAME=name, DJANGO_DEBUG="false")
+        assert result.returncode != 0 and "only allowed on Railway staging" in result.stderr
+
+
+def test_a_fixed_code_is_allowed_on_railway_staging_and_in_development():
+    assert _load_settings(AUTH_FIXED_CODE="123456", RAILWAY_ENVIRONMENT_NAME="staging", DJANGO_DEBUG="false").returncode == 0
+    assert _load_settings(AUTH_FIXED_CODE="123456", RAILWAY_ENVIRONMENT_NAME="", DJANGO_DEBUG="true").returncode == 0
 
 
 def test_a_fixed_code_must_be_six_digits():
