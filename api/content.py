@@ -19,7 +19,9 @@ from ninja import Field, Query, Router, Schema, Status
 from ninja.errors import HttpError
 
 from apps.content import services
-from apps.content.models import Campaign, Channel, ContentItem, Event, EventRsvp, Inspiration, SiteBlock, Tag
+from apps.content.models import (
+    Campaign, Channel, ContentItem, Event, EventRsvp, Inspiration, ShareTemplate, SiteBlock, Tag,
+)
 from apps.content.services import ItemLocked, RsvpRefused
 from apps.core import storage
 from apps.core.models import PublishStatus
@@ -426,15 +428,8 @@ def get_campaign(request, slug: str):
 # Every app and website reads these; guests too. Signing in adds `saved` and
 # `reflected`, and lets someone save one or mark that they paused on its question.
 
-# Share-card designs. The artwork ships with the app; the API says which may be
-# used, so one can be switched off without an app release.
-SHARE_TEMPLATES = [
-    {"id": "cosmic", "name": "Cosmic", "recommended_text_color": "light", "formats": ["square", "story"]},
-    {"id": "dawn", "name": "Dawn", "recommended_text_color": "light", "formats": ["square"]},
-    {"id": "stillness", "name": "Stillness", "recommended_text_color": "light", "formats": ["square"]},
-    {"id": "light", "name": "Light", "recommended_text_color": "dark", "formats": ["square"]},
-]
-DEFAULT_SHARE_TEMPLATE = "cosmic"
+# Share-card designs come from `share_template` (staff switch them on and off);
+# the artwork ships with the app.
 SHARE_EXCERPT_LIMIT = 220  # a share card never carries the whole page
 WORDS_PER_MINUTE = 200
 NOT_SHOWN = "This inspiration is no longer available."
@@ -510,7 +505,7 @@ class InspirationShareOut(Schema):
     canonical_url: str
     website_label: str
     sharing_allowed: bool
-    default_template_id: str
+    default_template_id: str | None = Field(description="Null when staff switched every design off.")
     templates: list[ShareTemplateOut]
 
 
@@ -600,11 +595,18 @@ def inspiration_share_data(request, identifier: str):
     the card designs that may be used. Check `sharing_allowed` first."""
     inspiration = _shown_inspiration(identifier)
     url = _canonical_url(inspiration)
+    designs = list(ShareTemplate.objects.filter(enabled=True))
+    default = next((d for d in designs if d.is_default), designs[0] if designs else None)
     return dict(
         id=inspiration.id, slug=inspiration.slug, share_excerpt=_share_excerpt(inspiration),
         author=inspiration.author, category=inspiration.category, date=inspiration.date, canonical_url=url,
         website_label=urlsplit(url).netloc.removeprefix("www."), sharing_allowed=inspiration.sharing_allowed,
-        default_template_id=DEFAULT_SHARE_TEMPLATE, templates=SHARE_TEMPLATES,
+        default_template_id=default.code if default else None,
+        templates=[
+            dict(id=d.code, name=d.name, recommended_text_color=d.recommended_text_color.lower(),
+                 formats=[f for f, has in (("square", d.square), ("story", d.story)) if has])
+            for d in designs
+        ],
     )
 
 

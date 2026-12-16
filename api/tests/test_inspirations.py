@@ -138,7 +138,10 @@ def test_share_data_has_a_short_excerpt_the_link_and_the_designs(client):
     assert body["canonical_url"] == "https://www.jancosmicfoundation.org/inspirations/long"
     assert body["website_label"] == "jancosmicfoundation.org"
     assert body["default_template_id"] == "cosmic"
-    assert [t["id"] for t in body["templates"]] == ["cosmic", "dawn", "stillness", "light"]
+    assert [(t["id"], t["recommended_text_color"], t["formats"]) for t in body["templates"]] == [
+        ("cosmic", "light", ["square", "story"]), ("dawn", "light", ["square"]),
+        ("stillness", "light", ["square"]), ("light", "dark", ["square"]),
+    ]
     written = make(-1, share_excerpt="Be here.", sharing_allowed=False)
     body = client.get(f"/v1/inspirations/{written.slug}/share-data").json()
     assert (body["share_excerpt"], body["sharing_allowed"]) == ("Be here.", False)
@@ -171,3 +174,45 @@ def test_other_staff_cannot_write_inspirations(client, staff):  # noqa: F811
     secretary = h(staff("SECRETARY"))
     r = client.post(f"{URL}/inspirations", {"date": str(timezone.localdate()), "quote": "No."}, **JSON, **secretary)
     assert r.status_code == 403
+
+
+
+def test_staff_switch_share_designs_off_and_choose_the_default(client, staff):  # noqa: F811
+    from apps.content.models import ShareTemplate
+
+    editor = h(staff("MEDIA_OPERATIONS"))
+    i = make(0)
+    designs = {t["code"]: t for t in client.get(f"{URL}/share-templates", **editor).json()["items"]}
+    assert list(designs) == ["cosmic", "dawn", "stillness", "light"]
+
+    r = client.patch(f"{URL}/share-templates/{designs['cosmic']['id']}", {"enabled": False, "is_default": False},
+                     **JSON, **editor)
+    assert r.status_code == 200, r.content
+    body = client.get(f"/v1/inspirations/{i.id}/share-data").json()
+    assert [t["id"] for t in body["templates"]] == ["dawn", "stillness", "light"]
+    assert body["default_template_id"] == "dawn"  # no default left: the first one on
+
+    assert client.patch(f"{URL}/share-templates/{designs['light']['id']}", {"is_default": True},
+                        **JSON, **editor).status_code == 200
+    assert client.get(f"/v1/inspirations/{i.id}/share-data").json()["default_template_id"] == "light"
+    # Only one default.
+    r = client.patch(f"{URL}/share-templates/{designs['dawn']['id']}", {"is_default": True}, **JSON, **editor)
+    assert r.status_code == 422
+    assert AuditLog.objects.filter(target_type="share_template").count() == 2
+
+    ShareTemplate.objects.update(enabled=False)
+    body = client.get(f"/v1/inspirations/{i.id}/share-data").json()
+    assert (body["templates"], body["default_template_id"]) == ([], None)
+    assert client.patch(f"{URL}/share-templates/{designs['dawn']['id']}", {"enabled": True},
+                        **JSON, **h(staff("SECRETARY"))).status_code == 403
+
+
+def test_staff_see_how_inspirations_were_received_without_names(client, staff, auth):  # noqa: F811
+    i, other = make(0), make(-1)
+    client.put(f"/v1/inspirations/{i.id}/saved", **auth)
+    client.put(f"/v1/inspirations/{i.id}/reflection", **auth)
+    client.put(f"/v1/inspirations/{other.id}/saved", **auth)
+    rows = client.get(f"{URL}/insights/inspirations", **h(staff("MEDIA_OPERATIONS"))).json()
+    assert [(r["id"], r["saved"], r["reflected"]) for r in rows] == [(str(i.id), 1, 1), (str(other.id), 1, 0)]
+    assert set(rows[0]) == {"id", "date", "title", "status", "saved", "reflected"}  # never who
+    assert client.get(f"{URL}/insights/inspirations", **h(staff("SECRETARY"))).status_code == 403

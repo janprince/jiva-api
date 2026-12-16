@@ -464,3 +464,37 @@ class InspirationReflection(Model):
         constraints = [
             models.UniqueConstraint(fields=["account", "inspiration"], name="inspiration_reflection_once"),
         ]
+
+
+class TextColor(models.TextChoices):
+    LIGHT = "LIGHT", "Light text"
+    DARK = "DARK", "Dark text"
+
+
+class ShareTemplate(Model):
+    """A share-card design for inspirations. The artwork ships with the app,
+    keyed by `code`; here staff switch designs on or off, pick the default and
+    the order. A new code shows only once an app release has its artwork."""
+
+    TextColor = TextColor
+
+    code = models.SlugField(max_length=40, unique=True, help_text="Matches the app's artwork, e.g. cosmic.")
+    name = models.CharField(max_length=60, help_text="For staff; the app shows its own translated name.")
+    recommended_text_color = models.CharField(max_length=5, choices=TextColor.choices, default=TextColor.LIGHT)
+    square = models.BooleanField(default=True, help_text="Has square artwork (posts).")
+    story = models.BooleanField(default=False, help_text="Has tall artwork (stories).")
+    enabled = models.BooleanField(default=True)
+    is_default = models.BooleanField(default=False, help_text="Chosen first. Only one design can be the default.")
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "share_template"
+        ordering = ["position", "code"]
+        constraints = [
+            one_of("recommended_text_color", TextColor, table="share_template"),
+            models.UniqueConstraint(fields=["is_default"], condition=Q(is_default=True),
+                                    name="share_template_one_default"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name or self.code

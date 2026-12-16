@@ -4,17 +4,20 @@ that may see it; money is grouped by currency."""
 
 from datetime import timedelta
 
-from django.db.models import Count, Exists, OuterRef, Q
-from django.db.models.functions import TruncWeek
+from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce, TruncWeek
 from django.utils import timezone
-from ninja import Router, Schema
+from ninja import Query, Router, Schema
 
+from apps.content.models import Inspiration, InspirationReflection, InspirationSave
 from apps.identity.models import Account
 from apps.learning.models import Course, Lesson, LessonMedia, LessonProgress
 from apps.memberships.models import AccessRequest, Membership, Program
 from apps.payments import services as payments
 from apps.payments.models import Order, Purpose
 from apps.staff.permissions import Perm
+
+from .base import require
 
 router = Router(tags=["staff: overview"])
 WEEKS = 12
@@ -139,3 +142,35 @@ def inner_space_insights(request):
     if s.has(Perm.LEARNING):
         out.learning = _learning(now)
     return out
+
+
+class InspirationReach(Schema):
+    id: str
+    date: str
+    title: str
+    status: str
+    saved: int
+    reflected: int
+
+
+@router.get("/insights/inspirations", response=list[InspirationReach], summary="How inspirations were received")
+def inspiration_insights(request, limit: int = Query(30, ge=1, le=366)):
+    """How many people saved each inspiration and how many paused on its
+    question, newest day first. Counts only: never who."""
+    require(request, Perm.CONTENT)
+    saves = InspirationSave.objects.filter(inspiration=OuterRef("pk")).values("inspiration")
+    reflections = InspirationReflection.objects.filter(inspiration=OuterRef("pk")).values("inspiration")
+    rows = (
+        Inspiration.objects.order_by("-date")
+        .annotate(saved=_count(saves), reflected=_count(reflections))[:limit]
+    )
+    return [
+        InspirationReach(id=str(i.id), date=str(i.date), title=i.title or i.quote, status=i.status,
+                         saved=i.saved, reflected=i.reflected)
+        for i in rows
+    ]
+
+
+def _count(rows):
+    """A count of `rows` (already filtered to the outer row) as a subquery."""
+    return Coalesce(Subquery(rows.annotate(n=Count("pk")).values("n")[:1], output_field=IntegerField()), 0)

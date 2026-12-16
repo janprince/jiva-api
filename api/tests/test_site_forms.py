@@ -84,3 +84,28 @@ def test_staff_upload_images_to_the_public_bucket(client, staff):
     assert put.path == f"/jiva-images/{up['key']}" and parse_qs(put.query)["X-Amz-Expires"] == ["900"]
     assert client.post(f"{URL}/uploads", {**body, "content_type": "image/gif"}, **JSON, **h(media)).status_code == 422
     assert client.post(f"{URL}/uploads", body, **JSON, **h(staff("SECRETARY"))).status_code == 403
+
+
+def test_staff_upload_audio_and_video(client, staff):
+    media = h(staff("MEDIA_OPERATIONS"))
+    audio = {"folder": "inspirations", "filename": "Reading.mp3", "content_type": "audio/mpeg", "size_bytes": 8_000_000}
+    up = client.post(f"{URL}/uploads", audio, **JSON, **media).json()
+    assert up["kind"] == "AUDIO" and up["key"].startswith("inspirations/") and up["key"].endswith(".mp3")
+    assert up["url"] == f"https://images.example.org/{up['key']}" and up["expires_in"] == 3600
+    assert urlsplit(up["upload_url"]).path == f"/jiva-images/{up['key']}"
+
+    # Members-only: the private bucket, and no public address.
+    video = {"folder": "lessons", "filename": "Lesson 1.mov", "content_type": "video/quicktime",
+             "size_bytes": 2 * 1024**3, "private": True}
+    up = client.post(f"{URL}/uploads", video, **JSON, **media).json()
+    assert (up["kind"], up["url"]) == ("VIDEO", "")
+    assert urlsplit(up["upload_url"]).path == f"/jiva-private/{up['key']}"
+
+    # Images stay public even when asked otherwise; sizes are per kind.
+    image = {"folder": "content", "filename": "a.png", "content_type": "image/png", "size_bytes": 1000, "private": True}
+    assert client.post(f"{URL}/uploads", image, **JSON, **media).json()["url"]
+    too_big = {**audio, "size_bytes": 600 * 1024**2}
+    r = client.post(f"{URL}/uploads", too_big, **JSON, **media)
+    assert r.status_code == 422 and "500 MB" in r.content.decode()
+    assert client.post(f"{URL}/uploads", {**image, "size_bytes": 11 * 1024**2}, **JSON, **media).status_code == 422
+    assert client.post(f"{URL}/uploads", {**audio, "content_type": "audio/flac"}, **JSON, **media).status_code == 422
