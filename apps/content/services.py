@@ -25,7 +25,8 @@ from django.utils import timezone
 from apps.memberships.services import Viewer
 
 from .models import (
-    Campaign, ContentItem, ContentMedia, ContentProgress, ContentTag, Dismissal, Event, EventRsvp, SavedItem,
+    Campaign, ContentItem, ContentMedia, ContentProgress, ContentTag, Dismissal, Event, EventRsvp, Inspiration,
+    SavedItem,
 )
 
 PUBLISHED = ContentItem.Status.PUBLISHED
@@ -242,3 +243,22 @@ def visible_campaigns() -> QuerySet[Campaign]:
     """Active and closed campaigns can be opened by link; drafts cannot."""
     return Campaign.objects.exclude(status=Campaign.Status.DRAFT).select_related("cover")
 
+
+
+# --- Daily inspiration ---------------------------------------------------------------
+
+
+def shown_inspirations(today=None) -> QuerySet[Inspiration]:
+    """Published inspirations whose day has come, newest first. A day ahead
+    stays hidden until it arrives, even when published."""
+    today = today or timezone.localdate()
+    return (
+        Inspiration.objects.filter(status=Inspiration.Status.PUBLISHED, date__lte=today)
+        .select_related("cover", "audio", "related_item__channel")
+        .order_by("-date")
+    )
+
+
+def todays_inspiration(today=None) -> Inspiration | None:
+    """Today's, or the most recent earlier one when today has none."""
+    return shown_inspirations(today).first()

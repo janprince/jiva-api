@@ -386,3 +386,34 @@ class CampaignImage(Model):
         db_table = "campaign_image"
         ordering = ["position", "created_at"]
         constraints = [models.UniqueConstraint(fields=["campaign", "image"], name="campaign_image_once")]
+
+
+class Inspiration(Model):
+    """One quote a day for the app's home (and its own page). The app shows
+    today's; when today has none, the most recent earlier one. Days ahead can
+    be written and published in advance: nobody sees a day before it comes."""
+
+    Status = PublishStatus
+
+    date = models.DateField(unique=True, help_text="The day it is shown (UTC).")
+    title = models.CharField(max_length=255, blank=True, help_text="Headline for its page; the quote when blank.")
+    quote = models.TextField()
+    author = models.CharField(max_length=255, default="Dr. Baffour Jan")
+    reflection = models.TextField(blank=True, help_text="A short reflection shown under the quote.")
+    body = models.TextField(blank=True, help_text="Markdown, for its page.")
+    prompt_question = models.TextField(blank=True, help_text='The "Pause and reflect" question.')
+    cover = models.ForeignKey(MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    audio = models.ForeignKey(MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+                              help_text="An optional reading of it.")
+    related_item = models.ForeignKey(ContentItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+                                     help_text="A teaching to go deeper.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    legacy_id = models.CharField(max_length=100, unique=True, null=True, blank=True)
+
+    class Meta:
+        db_table = "inspiration"
+        ordering = ["-date"]
+        constraints = [one_of("status", PublishStatus, table="inspiration")]
+
+    def __str__(self) -> str:
+        return f"{self.date}: {self.title or self.quote[:60]}"

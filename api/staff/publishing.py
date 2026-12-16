@@ -31,7 +31,7 @@ from ninja.errors import HttpError
 from pydantic import create_model
 
 from apps.community.models import Centre
-from apps.content.models import TeachingTopic, Campaign, CampaignImage, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, SiteBlock, Tag
+from apps.content.models import TeachingTopic, Campaign, CampaignImage, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, Inspiration, SiteBlock, Tag
 from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, Practice
 from apps.media.models import MediaAsset
 from apps.office.models import DigitalResource, VolunteerOpportunity
@@ -304,6 +304,8 @@ editable("/content-items", ContentItem, perms=CONTENT,
          prepare=_check_content, extra=attached.CONTENT_ITEM)
 editable("/content-media", ContentMedia, perms=CONTENT, filters={"content_item_id": "content_item_id"},
          ordering=("content_item_id", "position"), drafts_only_delete=False)
+editable("/inspirations", Inspiration, perms=CONTENT, filters={"status": "status"}, search=("quote", "title"),
+         ordering=("-date",))
 editable("/tags", Tag, perms=CONTENT, search=("name", "slug"), ordering=("name",), drafts_only_delete=False)
 editable("/content-tags", ContentTag, perms=CONTENT, filters={"content_item_id": "content_item_id", "tag_id": "tag_id"},
          drafts_only_delete=False)

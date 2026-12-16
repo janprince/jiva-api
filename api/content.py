@@ -17,7 +17,7 @@ from ninja import Field, Query, Router, Schema, Status
 from ninja.errors import HttpError
 
 from apps.content import services
-from apps.content.models import Campaign, Channel, ContentItem, Event, EventRsvp, SiteBlock, Tag
+from apps.content.models import Campaign, Channel, ContentItem, Event, EventRsvp, Inspiration, SiteBlock, Tag
 from apps.content.services import ItemLocked, RsvpRefused
 from apps.core.models import PublishStatus
 from apps.memberships.services import Viewer
@@ -28,6 +28,7 @@ from .security import bearer_auth, optional_bearer_auth, signed_in_account
 router = Router(tags=["content"], auth=optional_bearer_auth)
 events_router = Router(tags=["events"], auth=optional_bearer_auth)
 campaigns_router = Router(tags=["campaigns"], auth=optional_bearer_auth)
+inspirations_router = Router(tags=["inspirations"], auth=None)
 
 LOCKED_MESSAGE = "Sign in or join the program to open this."
 
@@ -398,3 +399,74 @@ def get_campaign(request, slug: str):
     campaign = get_object_or_404(services.visible_campaigns(), slug=slug)
     gallery = [i.image.thumbnail for i in campaign.images.select_related("image") if i.image.thumbnail]
     return _campaign_out(campaign, payments.campaign_totals([campaign]), body=campaign.body, gallery=gallery)
+
+
+# --- Daily inspiration ---------------------------------------------------------------
+
+
+class RelatedItemOut(Schema):
+    channel: str
+    slug: str
+    title: str
+
+
+class InspirationAudioOut(Schema):
+    provider: str
+    provider_id: str
+    duration_sec: int | None
+
+
+class InspirationOut(Schema):
+    id: UUID
+    date: date
+    title: str = Field(description="The headline; the quote when no title was written.")
+    quote: str
+    author: str
+    reflection: str
+    cover_image: str | None
+    related_item: RelatedItemOut | None = Field(description="A teaching to go deeper, when there is one.")
+
+
+class InspirationDetailOut(InspirationOut):
+    body: str
+    prompt_question: str
+    audio: InspirationAudioOut | None
+
+
+def _inspiration_out(i: Inspiration, *, detail: bool = False) -> dict:
+    related = i.related_item
+    out = dict(
+        id=i.id, date=i.date, title=i.title or i.quote, quote=i.quote, author=i.author, reflection=i.reflection,
+        cover_image=_image(i.cover),
+        related_item=RelatedItemOut(channel=related.channel.code, slug=related.slug, title=related.title)
+        if related is not None and related.status == ContentItem.Status.PUBLISHED else None,
+    )
+    if detail:
+        audio = i.audio
+        out.update(
+            body=i.body, prompt_question=i.prompt_question,
+            audio=InspirationAudioOut(provider=audio.provider, provider_id=audio.provider_id,
+                                      duration_sec=audio.duration_sec) if audio else None,
+        )
+    return out
+
+
+@inspirations_router.get("/today", response={200: InspirationOut, 204: None}, summary="Today's inspiration")
+def todays_inspiration(request):
+    """Today's (UTC), or the most recent earlier one when today has none;
+    204 when there is none at all."""
+    inspiration = services.todays_inspiration()
+    if inspiration is None:
+        return Status(204, None)
+    return _inspiration_out(inspiration)
+
+
+@inspirations_router.get("", response=list[InspirationOut], summary="Recent inspirations")
+def recent_inspirations(request, limit: int = Query(7, ge=1, le=60)):
+    """Newest first, today's included; days ahead are never listed."""
+    return [_inspiration_out(i) for i in services.shown_inspirations()[:limit]]
+
+
+@inspirations_router.get("/{inspiration_id}", response=InspirationDetailOut, summary="An inspiration")
+def get_inspiration(request, inspiration_id: UUID):
+    return _inspiration_out(get_object_or_404(services.shown_inspirations(), pk=inspiration_id), detail=True)
