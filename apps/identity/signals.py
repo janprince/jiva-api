@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.core import mail
 
-from . import contacts
+from . import accounts, contacts
 from .models import Account
 
 
@@ -18,6 +18,10 @@ from .models import Account
 @receiver(signals.email_confirmed)
 def mirror_emails_to_contact_points(sender, **kwargs):
     user = kwargs.get("user") or kwargs["email_address"].user
+    if kwargs.get("signal") is signals.email_confirmed and accounts.claim_on_confirmed_email(
+        user, kwargs["email_address"].email
+    ):
+        return  # claiming synced the emails onto the person on file
     contacts.sync_emails(user)
 
 

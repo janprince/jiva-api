@@ -2,6 +2,7 @@
 without an account (Google sign-in, guest checkout)."""
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from apps.people.models import ContactPoint, Person
 from apps.people.normalize import normalize_email, normalize_phone
@@ -16,6 +17,41 @@ def claimable_person(email: str) -> Person | None:
         .distinct()[:2]
     )
     return people[0] if len(people) == 1 else None
+
+
+def _only_sign_up_traces(person: Person) -> bool:
+    """True when nothing but its account and contact points refers to this
+    person: the empty record an email sign-up creates before the code."""
+    from .models import Account
+
+    for rel in person._meta.related_objects:
+        if rel.related_model in (Account, ContactPoint):
+            continue
+        if rel.related_model._default_manager.filter(**{rel.field.name: person}).exists():
+            return False
+    return True
+
+
+@transaction.atomic
+def claim_on_confirmed_email(account, email: str) -> bool:
+    """An email sign-up creates a new, empty person before the code is
+    confirmed. Once the code proves the email, move the account onto the one
+    person already on file with it and no account (e.g. imported from the JCF
+    portal), so their memberships, centre and history come with them, and drop
+    the empty person. Their names on file win; the sign-up only fills blanks.
+    Returns True when the account moved."""
+    from . import contacts
+
+    new = account.person
+    person = claimable_person(email)
+    if person is None or person.pk == new.pk or not _only_sign_up_traces(new):
+        return False
+    fill_names(person, new.given_name, new.family_name)
+    account.person = person
+    account.save(update_fields=["person", "updated_at"])
+    new.delete()  # its contact points go with it, freeing the sign-in email
+    contacts.sync_emails(account)
+    return True
 
 
 def fill_names(person: Person, given: str, family: str) -> None:
