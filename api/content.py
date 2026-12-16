@@ -10,8 +10,10 @@ apps/content/services.py).
 
 from datetime import date, datetime
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
+from django.conf import settings
 from django.shortcuts import get_object_or_404
 from ninja import Field, Query, Router, Schema, Status
 from ninja.errors import HttpError
@@ -19,6 +21,7 @@ from ninja.errors import HttpError
 from apps.content import services
 from apps.content.models import Campaign, Channel, ContentItem, Event, EventRsvp, Inspiration, SiteBlock, Tag
 from apps.content.services import ItemLocked, RsvpRefused
+from apps.core import storage
 from apps.core.models import PublishStatus
 from apps.memberships.services import Viewer
 from apps.payments import services as payments
@@ -28,7 +31,7 @@ from .security import bearer_auth, optional_bearer_auth, signed_in_account
 router = Router(tags=["content"], auth=optional_bearer_auth)
 events_router = Router(tags=["events"], auth=optional_bearer_auth)
 campaigns_router = Router(tags=["campaigns"], auth=optional_bearer_auth)
-inspirations_router = Router(tags=["inspirations"], auth=None)
+inspirations_router = Router(tags=["inspirations"], auth=optional_bearer_auth)
 
 LOCKED_MESSAGE = "Sign in or join the program to open this."
 
@@ -402,6 +405,22 @@ def get_campaign(request, slug: str):
 
 
 # --- Daily inspiration ---------------------------------------------------------------
+#
+# Every app and website reads these; guests too. Signing in adds `saved` and
+# `reflected`, and lets someone save one or mark that they paused on its question.
+
+# Share-card designs. The artwork ships with the app; the API says which may be
+# used, so one can be switched off without an app release.
+SHARE_TEMPLATES = [
+    {"id": "cosmic", "name": "Cosmic", "recommended_text_color": "light", "formats": ["square", "story"]},
+    {"id": "dawn", "name": "Dawn", "recommended_text_color": "light", "formats": ["square"]},
+    {"id": "stillness", "name": "Stillness", "recommended_text_color": "light", "formats": ["square"]},
+    {"id": "light", "name": "Light", "recommended_text_color": "dark", "formats": ["square"]},
+]
+DEFAULT_SHARE_TEMPLATE = "cosmic"
+SHARE_EXCERPT_LIMIT = 220  # a share card never carries the whole page
+WORDS_PER_MINUTE = 200
+NOT_SHOWN = "This inspiration is no longer available."
 
 
 class RelatedItemOut(Schema):
@@ -411,15 +430,17 @@ class RelatedItemOut(Schema):
 
 
 class InspirationAudioOut(Schema):
-    provider: str
-    provider_id: str
+    url: str = Field(description="Plays directly; may stop working after an hour, so fetch the page again.")
+    title: str
     duration_sec: int | None
 
 
 class InspirationOut(Schema):
     id: UUID
+    slug: str
     date: date
     title: str = Field(description="The headline; the quote when no title was written.")
+    category: str
     quote: str
     author: str
     reflection: str
@@ -427,28 +448,103 @@ class InspirationOut(Schema):
     related_item: RelatedItemOut | None = Field(description="A teaching to go deeper, when there is one.")
 
 
+class InspirationCardOut(Schema):
+    id: UUID
+    slug: str
+    date: date
+    title: str
+    category: str
+    cover_image: str | None
+    reading_time_minutes: int
+    saved: bool
+
+
 class InspirationDetailOut(InspirationOut):
-    body: str
+    body: str = Field(description="Markdown.")
+    reading_time_minutes: int
+    cover_alt_text: str
     prompt_question: str
+    prompt_guidance: str
+    share_excerpt: str
+    sharing_allowed: bool
+    canonical_url: str = Field(description="Its page on the website, for sharing.")
+    saved: bool
+    reflected: bool
     audio: InspirationAudioOut | None
+    more: list[InspirationCardOut] = Field(description="Other recent inspirations.")
+    previous: InspirationCardOut | None = Field(description="The day before.")
+    next: InspirationCardOut | None = Field(description="The day after (never a day still to come).")
 
 
-def _inspiration_out(i: Inspiration, *, detail: bool = False) -> dict:
+class ShareTemplateOut(Schema):
+    id: str
+    name: str
+    recommended_text_color: Literal["light", "dark"]
+    formats: list[str]
+
+
+class InspirationShareOut(Schema):
+    id: UUID
+    slug: str
+    share_excerpt: str
+    author: str
+    category: str
+    date: date
+    canonical_url: str
+    website_label: str
+    sharing_allowed: bool
+    default_template_id: str
+    templates: list[ShareTemplateOut]
+
+
+def _reading_minutes(i: Inspiration) -> int:
+    words = len(f"{i.quote} {i.reflection} {i.body}".split())
+    return max(1, round(words / WORDS_PER_MINUTE))
+
+
+def _canonical_url(i: Inspiration) -> str:
+    return f"{settings.INSPIRATION_URL.rstrip('/')}/{i.slug}"
+
+
+def _share_excerpt(i: Inspiration) -> str:
+    excerpt = (i.share_excerpt or i.quote).strip()
+    if len(excerpt) > SHARE_EXCERPT_LIMIT:
+        excerpt = excerpt[:SHARE_EXCERPT_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "\u2026"
+    return excerpt
+
+
+def _audio_url(asset) -> str | None:
+    """A reading in our own storage. Videos (YouTube, Vimeo) are not played here."""
+    if asset is None or asset.provider != asset.Provider.R2 or not asset.storage_key:
+        return None
+    try:
+        if asset.is_private:
+            return storage.download_url(asset.storage_key, expires=60 * 60)
+        return storage.public_url(asset.storage_key) if settings.R2_PUBLIC_URL else None
+    except storage.StorageError:
+        return None
+
+
+def _inspiration_out(i: Inspiration) -> dict:
     related = i.related_item
-    out = dict(
-        id=i.id, date=i.date, title=i.title or i.quote, quote=i.quote, author=i.author, reflection=i.reflection,
-        cover_image=_image(i.cover),
+    return dict(
+        id=i.id, slug=i.slug, date=i.date, title=i.title or i.quote, category=i.category, quote=i.quote,
+        author=i.author, reflection=i.reflection, cover_image=_image(i.cover),
         related_item=RelatedItemOut(channel=related.channel.code, slug=related.slug, title=related.title)
         if related is not None and related.status == ContentItem.Status.PUBLISHED else None,
     )
-    if detail:
-        audio = i.audio
-        out.update(
-            body=i.body, prompt_question=i.prompt_question,
-            audio=InspirationAudioOut(provider=audio.provider, provider_id=audio.provider_id,
-                                      duration_sec=audio.duration_sec) if audio else None,
-        )
-    return out
+
+
+def _inspiration_card(i: Inspiration, saved: set) -> dict:
+    return dict(id=i.id, slug=i.slug, date=i.date, title=i.title or i.quote, category=i.category,
+                cover_image=_image(i.cover), reading_time_minutes=_reading_minutes(i), saved=i.id in saved)
+
+
+def _shown_inspiration(identifier: str) -> Inspiration:
+    inspiration = services.shown_inspiration(identifier)
+    if inspiration is None:
+        raise HttpError(404, NOT_SHOWN)
+    return inspiration
 
 
 @inspirations_router.get("/today", response={200: InspirationOut, 204: None}, summary="Today's inspiration")
@@ -467,6 +563,69 @@ def recent_inspirations(request, limit: int = Query(7, ge=1, le=60)):
     return [_inspiration_out(i) for i in services.shown_inspirations()[:limit]]
 
 
-@inspirations_router.get("/{inspiration_id}", response=InspirationDetailOut, summary="An inspiration")
-def get_inspiration(request, inspiration_id: UUID):
-    return _inspiration_out(get_object_or_404(services.shown_inspirations(), pk=inspiration_id), detail=True)
+@inspirations_router.get("/{identifier}", response=InspirationDetailOut, summary="An inspiration's page")
+def get_inspiration(request, identifier: str):
+    """By id or slug. 404 for a draft, an archived one or a day still to come."""
+    viewer = _viewer(request)
+    inspiration = _shown_inspiration(identifier)
+    more = services.related_inspirations(inspiration)
+    previous, following = services.inspiration_neighbours(inspiration)
+    around = [i for i in (inspiration, previous, following, *more) if i is not None]
+    saved = services.saved_inspiration_ids(viewer, around)
+    audio = inspiration.audio
+    audio_url = _audio_url(audio)
+    return dict(
+        _inspiration_out(inspiration),
+        body=inspiration.body, reading_time_minutes=_reading_minutes(inspiration),
+        cover_alt_text=inspiration.cover_alt_text, prompt_question=inspiration.prompt_question,
+        prompt_guidance=inspiration.prompt_guidance, share_excerpt=_share_excerpt(inspiration),
+        sharing_allowed=inspiration.sharing_allowed, canonical_url=_canonical_url(inspiration),
+        saved=inspiration.id in saved, reflected=services.has_reflected(viewer, inspiration),
+        audio=InspirationAudioOut(url=audio_url, title=audio.title or inspiration.title or inspiration.quote,
+                                  duration_sec=audio.duration_sec) if audio_url else None,
+        more=[_inspiration_card(i, saved) for i in more],
+        previous=_inspiration_card(previous, saved) if previous else None,
+        next=_inspiration_card(following, saved) if following else None,
+    )
+
+
+@inspirations_router.get("/{identifier}/share-data", response=InspirationShareOut, summary="What a share card shows")
+def inspiration_share_data(request, identifier: str):
+    """A short excerpt (never the whole page), the link to its website page and
+    the card designs that may be used. Check `sharing_allowed` first."""
+    inspiration = _shown_inspiration(identifier)
+    url = _canonical_url(inspiration)
+    return dict(
+        id=inspiration.id, slug=inspiration.slug, share_excerpt=_share_excerpt(inspiration),
+        author=inspiration.author, category=inspiration.category, date=inspiration.date, canonical_url=url,
+        website_label=urlsplit(url).netloc.removeprefix("www."), sharing_allowed=inspiration.sharing_allowed,
+        default_template_id=DEFAULT_SHARE_TEMPLATE, templates=SHARE_TEMPLATES,
+    )
+
+
+@inspirations_router.put("/{identifier}/saved", response={204: None}, auth=bearer_auth, summary="Save an inspiration")
+def save_inspiration(request, identifier: str):
+    services.set_inspiration_saved(_viewer(request), _shown_inspiration(identifier), True)
+    return Status(204, None)
+
+
+@inspirations_router.delete("/{identifier}/saved", response={204: None}, auth=bearer_auth,
+                            summary="Unsave an inspiration")
+def unsave_inspiration(request, identifier: str):
+    services.set_inspiration_saved(_viewer(request), _shown_inspiration(identifier), False)
+    return Status(204, None)
+
+
+@inspirations_router.put("/{identifier}/reflection", response={204: None}, auth=bearer_auth,
+                         summary="Mark that you paused on its question")
+def reflect_on_inspiration(request, identifier: str):
+    """Only the fact is kept; nothing someone thought or wrote is sent."""
+    services.set_reflected(_viewer(request), _shown_inspiration(identifier), True)
+    return Status(204, None)
+
+
+@inspirations_router.delete("/{identifier}/reflection", response={204: None}, auth=bearer_auth,
+                            summary="Unmark it")
+def unreflect_on_inspiration(request, identifier: str):
+    services.set_reflected(_viewer(request), _shown_inspiration(identifier), False)
+    return Status(204, None)

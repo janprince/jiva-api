@@ -87,7 +87,8 @@ def _fill_slug(obj: models.Model) -> None:
     if getattr(obj, "slug", None) != "":
         return
     size = obj._meta.get_field("slug").max_length
-    base = slugify(getattr(obj, "title", "") or getattr(obj, "name", ""))[:size].strip("-") or "untitled"
+    source = getattr(obj, "slug_source", None) or getattr(obj, "title", "") or getattr(obj, "name", "")
+    base = slugify(source)[:size].strip("-") or "untitled"
     slug, n = base, 2
     others = type(obj)._base_manager.exclude(pk=obj.pk)
     if isinstance(obj, Lesson):

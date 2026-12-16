@@ -11,6 +11,7 @@ updates, Inner Space studies), plus events, campaigns and small website blocks.
 
 from django.db import models
 from django.db.models import Q
+from django.utils.text import slugify
 
 from apps.community.models import Centre
 from apps.core.models import Model, PublishStatus, one_of
@@ -397,12 +398,20 @@ class Inspiration(Model):
 
     date = models.DateField(unique=True, help_text="The day it is shown (UTC).")
     title = models.CharField(max_length=255, blank=True, help_text="Headline for its page; the quote when blank.")
+    slug = models.SlugField(max_length=120, unique=True, blank=True,
+                            help_text="Its address in links; made from the title (or quote) when blank.")
+    category = models.CharField(max_length=60, blank=True, help_text="A one-word theme, e.g. Awareness.")
     quote = models.TextField()
     author = models.CharField(max_length=255, default="Dr. Baffour Jan")
     reflection = models.TextField(blank=True, help_text="A short reflection shown under the quote.")
     body = models.TextField(blank=True, help_text="Markdown, for its page.")
     prompt_question = models.TextField(blank=True, help_text='The "Pause and reflect" question.')
+    prompt_guidance = models.TextField(blank=True, help_text="A line of help under the question.")
+    share_excerpt = models.CharField(max_length=300, blank=True,
+                                     help_text="What a share card shows; the quote when blank.")
+    sharing_allowed = models.BooleanField(default=True)
     cover = models.ForeignKey(MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    cover_alt_text = models.CharField(max_length=255, blank=True, help_text="What the cover shows, for screen readers.")
     audio = models.ForeignKey(MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
                               help_text="An optional reading of it.")
     related_item = models.ForeignKey(ContentItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
@@ -417,3 +426,41 @@ class Inspiration(Model):
 
     def __str__(self) -> str:
         return f"{self.date}: {self.title or self.quote[:60]}"
+
+    @property
+    def slug_source(self) -> str:
+        return self.title or " ".join(self.quote.split()[:8])
+
+    def save(self, *args, **kwargs):
+        if not self.slug:  # staff editing fills it first; this covers imports and scripts
+            base = slugify(self.slug_source)[:100].strip("-") or "inspiration"
+            slug, n = base, 2
+            while Inspiration.objects.exclude(pk=self.pk).filter(slug=slug).exists():
+                slug, n = f"{base}-{n}", n + 1
+            self.slug = slug
+        super().save(*args, **kwargs)
+
+
+class InspirationSave(Model):
+    """An inspiration someone kept to read again."""
+
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="+")
+    inspiration = models.ForeignKey(Inspiration, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        db_table = "inspiration_save"
+        constraints = [models.UniqueConstraint(fields=["account", "inspiration"], name="inspiration_save_once")]
+
+
+class InspirationReflection(Model):
+    """That someone paused on the day's question. Only the fact: what they
+    thought is never sent or kept."""
+
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="+")
+    inspiration = models.ForeignKey(Inspiration, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        db_table = "inspiration_reflection"
+        constraints = [
+            models.UniqueConstraint(fields=["account", "inspiration"], name="inspiration_reflection_once"),
+        ]

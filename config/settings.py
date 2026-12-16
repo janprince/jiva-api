@@ -298,6 +298,9 @@ SITE_NAME = env("SITE_NAME", default="Jan Cosmic Foundation")
 DR_JAN_SITE_URL = env("DR_JAN_SITE_URL", default="https://drbaffourjan.com").rstrip("/")
 DR_JAN_FROM_EMAIL = env("DR_JAN_FROM_EMAIL", default="")
 UNSUBSCRIBE_URL = env("UNSUBSCRIBE_URL", default="https://drbaffourjan.com/unsubscribe?token=")
+# The website page a shared inspiration links to; its slug is appended. Which
+# website shows inspirations is still open (JCFMobile docs/OPEN_DECISIONS.md D-342).
+INSPIRATION_URL = env("INSPIRATION_URL", default="https://www.jancosmicfoundation.org/inspirations/")
 # Who is told when someone sends a message from each website's contact form.
 INBOX_NOTIFY = {
     "FOUNDATION": env("INBOX_NOTIFY_FOUNDATION", default=""),

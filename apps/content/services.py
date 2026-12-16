@@ -26,7 +26,7 @@ from apps.memberships.services import Viewer
 
 from .models import (
     Campaign, ContentItem, ContentMedia, ContentProgress, ContentTag, Dismissal, Event, EventRsvp, Inspiration,
-    SavedItem,
+    InspirationReflection, InspirationSave, SavedItem,
 )
 
 PUBLISHED = ContentItem.Status.PUBLISHED
@@ -262,3 +262,50 @@ def shown_inspirations(today=None) -> QuerySet[Inspiration]:
 def todays_inspiration(today=None) -> Inspiration | None:
     """Today's, or the most recent earlier one when today has none."""
     return shown_inspirations(today).first()
+
+
+def shown_inspiration(identifier: str) -> Inspiration | None:
+    """One shown inspiration by id or slug, so links work either way."""
+    shown = shown_inspirations()
+    try:
+        return shown.filter(pk=uuid.UUID(identifier)).first()
+    except ValueError:
+        return shown.filter(slug=identifier).first()
+
+
+def inspiration_neighbours(inspiration: Inspiration) -> tuple[Inspiration | None, Inspiration | None]:
+    """The shown inspirations just before and just after it, by day."""
+    shown = shown_inspirations()
+    previous = shown.filter(date__lt=inspiration.date).first()
+    following = shown.filter(date__gt=inspiration.date).order_by("date").first()
+    return previous, following
+
+
+def related_inspirations(inspiration: Inspiration, limit: int = 4) -> list[Inspiration]:
+    return list(shown_inspirations().exclude(pk=inspiration.pk)[:limit])
+
+
+def saved_inspiration_ids(viewer: Viewer, inspirations) -> set:
+    if viewer.account is None:
+        return set()
+    return set(InspirationSave.objects.filter(account=viewer.account, inspiration__in=inspirations)
+               .values_list("inspiration_id", flat=True))
+
+
+def has_reflected(viewer: Viewer, inspiration: Inspiration) -> bool:
+    return viewer.account is not None and InspirationReflection.objects.filter(
+        account=viewer.account, inspiration=inspiration).exists()
+
+
+def set_inspiration_saved(viewer: Viewer, inspiration: Inspiration, saved: bool) -> None:
+    if saved:
+        InspirationSave.objects.get_or_create(account=viewer.account, inspiration=inspiration)
+    else:
+        InspirationSave.objects.filter(account=viewer.account, inspiration=inspiration).delete()
+
+
+def set_reflected(viewer: Viewer, inspiration: Inspiration, reflected: bool) -> None:
+    if reflected:
+        InspirationReflection.objects.get_or_create(account=viewer.account, inspiration=inspiration)
+    else:
+        InspirationReflection.objects.filter(account=viewer.account, inspiration=inspiration).delete()

@@ -10,6 +10,7 @@ from apps.content.tests.factories import make_item
 from apps.media.models import MediaAsset
 from apps.staff.models import AuditLog
 
+from .test_content import auth  # noqa: F401 (fixture)
 from .test_staff import JSON, URL, h, staff  # noqa: F401 (fixture)
 
 pytestmark = pytest.mark.django_db
@@ -18,7 +19,8 @@ PUBLISHED, DRAFT = Inspiration.Status.PUBLISHED, Inspiration.Status.DRAFT
 
 def make(days_from_today=0, status=PUBLISHED, **fields) -> Inspiration:
     day = timezone.localdate() + timedelta(days=days_from_today)
-    return Inspiration.objects.create(date=day, quote=f"Quote for {day}", status=status, **fields)
+    fields.setdefault("quote", f"Quote for {day}")
+    return Inspiration.objects.create(date=day, status=status, **fields)
 
 
 def test_today_shows_todays_inspiration_to_guests(client):
@@ -62,13 +64,84 @@ def test_recent_is_newest_first_without_drafts_or_days_ahead(client):
 
 def test_the_detail_has_the_page_text_audio_and_related_teaching(client):
     teaching = make_item("on-stillness")
-    audio = MediaAsset.objects.create(kind=MediaAsset.Kind.AUDIO, provider=MediaAsset.Provider.YOUTUBE,
-                                      provider_id="yt-reading", duration_sec=120)
-    i = make(0, body="Longer text.", prompt_question="What is still in you?", audio=audio, related_item=teaching)
+    audio = MediaAsset.objects.create(kind=MediaAsset.Kind.AUDIO, provider=MediaAsset.Provider.R2,
+                                      storage_key="readings/still.mp3", duration_sec=120)
+    i = make(0, title="Be Still", category="Awareness", body="Longer text.", prompt_question="What is still in you?",
+             prompt_guidance="Take a breath first.", cover_alt_text="A lake at dawn", audio=audio,
+             related_item=teaching)
     body = client.get(f"/v1/inspirations/{i.id}").json()
-    assert (body["body"], body["prompt_question"]) == ("Longer text.", "What is still in you?")
-    assert body["audio"] == {"provider": "YOUTUBE", "provider_id": "yt-reading", "duration_sec": 120}
+    assert (body["slug"], body["category"], body["body"]) == ("be-still", "Awareness", "Longer text.")
+    assert (body["prompt_question"], body["prompt_guidance"]) == ("What is still in you?", "Take a breath first.")
+    assert (body["cover_alt_text"], body["reading_time_minutes"]) == ("A lake at dawn", 1)
+    assert body["audio"] == {"url": "https://images.example.org/readings/still.mp3", "title": "Be Still",
+                             "duration_sec": 120}
     assert body["related_item"] == {"channel": "MASTER", "slug": "on-stillness", "title": "On Stillness"}
+    assert body["canonical_url"] == "https://www.jancosmicfoundation.org/inspirations/be-still"
+    assert (body["saved"], body["reflected"], body["sharing_allowed"]) == (False, False, True)
+
+
+def test_a_video_is_not_offered_as_the_reading(client):
+    video = MediaAsset.objects.create(kind=MediaAsset.Kind.AUDIO, provider=MediaAsset.Provider.YOUTUBE,
+                                      provider_id="yt-reading")
+    assert client.get(f"/v1/inspirations/{make(0, audio=video).id}").json()["audio"] is None
+
+
+def test_it_opens_by_slug_and_slugs_come_from_the_quote(client):
+    i = make(0, quote="Silence is the first language of the soul, and more besides.")
+    assert i.slug == "silence-is-the-first-language-of-the-soul"
+    assert make(-1, quote=i.quote).slug == "silence-is-the-first-language-of-the-soul-2"
+    assert client.get(f"/v1/inspirations/{i.slug}").json()["id"] == str(i.id)
+    assert client.get("/v1/inspirations/no-such-day").status_code == 404
+
+
+def test_the_detail_links_the_days_around_it_and_others(client):
+    days = {n: make(-n) for n in range(6)}
+    make(1)  # tomorrow never shows, not even as "next"
+    body = client.get(f"/v1/inspirations/{days[2].id}").json()
+    assert body["previous"]["id"] == str(days[3].id) and body["next"]["id"] == str(days[1].id)
+    assert [c["id"] for c in body["more"]] == [str(days[n].id) for n in (0, 1, 3, 4)]
+    today = client.get(f"/v1/inspirations/{days[0].id}").json()
+    assert today["next"] is None and today["previous"]["id"] == str(days[1].id)
+
+
+def test_save_and_reflect_need_sign_in(client):
+    i = make(0)
+    for path in ("saved", "reflection"):
+        assert client.put(f"/v1/inspirations/{i.id}/{path}").status_code == 401
+
+
+def test_saving_and_reflecting_show_on_the_page(client, auth):  # noqa: F811
+    i, other = make(0), make(-1)
+    assert client.put(f"/v1/inspirations/{i.slug}/saved", **auth).status_code == 204
+    assert client.put(f"/v1/inspirations/{i.id}/saved", **auth).status_code == 204  # twice is fine
+    assert client.put(f"/v1/inspirations/{other.id}/saved", **auth).status_code == 204
+    assert client.put(f"/v1/inspirations/{i.id}/reflection", **auth).status_code == 204
+    body = client.get(f"/v1/inspirations/{i.id}", **auth).json()
+    assert (body["saved"], body["reflected"], body["previous"]["saved"]) == (True, True, True)
+    assert client.get(f"/v1/inspirations/{i.id}").json()["saved"] is False  # guests see nothing of it
+    assert client.delete(f"/v1/inspirations/{i.id}/saved", **auth).status_code == 204
+    assert client.delete(f"/v1/inspirations/{i.id}/reflection", **auth).status_code == 204
+    body = client.get(f"/v1/inspirations/{i.id}", **auth).json()
+    assert (body["saved"], body["reflected"]) == (False, False)
+
+
+def test_a_day_ahead_cannot_be_saved(client, auth):  # noqa: F811
+    assert client.put(f"/v1/inspirations/{make(1).id}/saved", **auth).status_code == 404
+
+
+def test_share_data_has_a_short_excerpt_the_link_and_the_designs(client):
+    long_quote = "word " * 80
+    i = make(0, title="Long", quote=long_quote, category="Awareness")
+    body = client.get(f"/v1/inspirations/{i.id}/share-data").json()
+    assert len(body["share_excerpt"]) <= 221 and body["share_excerpt"].endswith("\u2026")
+    assert " wor\u2026" not in body["share_excerpt"]  # cut between words
+    assert body["canonical_url"] == "https://www.jancosmicfoundation.org/inspirations/long"
+    assert body["website_label"] == "jancosmicfoundation.org"
+    assert body["default_template_id"] == "cosmic"
+    assert [t["id"] for t in body["templates"]] == ["cosmic", "dawn", "stillness", "light"]
+    written = make(-1, share_excerpt="Be here.", sharing_allowed=False)
+    body = client.get(f"/v1/inspirations/{written.slug}/share-data").json()
+    assert (body["share_excerpt"], body["sharing_allowed"]) == ("Be here.", False)
 
 
 def test_an_unpublished_related_teaching_is_not_linked(client):
@@ -91,6 +164,7 @@ def test_content_staff_write_inspirations_and_it_is_audited(client, staff):  # n
     # One per day.
     again = client.post(f"{URL}/inspirations", {"date": day, "quote": "Twice."}, **JSON, **editor)
     assert again.status_code == 422
+    assert Inspiration.objects.get().slug == "be-here"
 
 
 def test_other_staff_cannot_write_inspirations(client, staff):  # noqa: F811
