@@ -228,3 +228,74 @@ def test_centres_are_public_with_their_leader_and_members(client):
     assert (c["slug"], c["member_count"], c["leader"]["title"]) == ("accra", 1, "Director")
     assert "whatsapp" not in str(c)
     assert client.get("/v1/centres/closed").status_code == 404
+
+
+def _library_items():
+    from apps.content.models import ContentMedia
+    from apps.media.models import MediaAsset
+
+    def with_media(slug, kind, minutes, **fields):
+        item = make_item(slug, video=False, **fields)
+        asset = MediaAsset.objects.create(kind=kind, provider="YOUTUBE", provider_id=f"yt-{slug}",
+                                          duration_sec=minutes * 60 if minutes is not None else None)
+        ContentMedia.objects.create(content_item=item, media_asset=asset)
+        return item
+
+    return {
+        "short-video": with_media("short-video", "VIDEO", 5, tags=["breath"], minutes_ago=10),
+        "long-audio": with_media("long-audio", "AUDIO", 45, tags=["breath", "sleep"], language="fr", minutes_ago=20),
+        "medium-video": with_media("medium-video", "VIDEO", 20, visibility=Visibility.SIGNED_IN, minutes_ago=30),
+        "written": make_item("written", video=False, minutes_ago=40),
+        "update": make_item("an-update", channel=Channel.FOUNDATION, type="UPDATE", minutes_ago=5),
+        "members": make_item("inner", channel=Channel.INNER_SPACE, visibility=Visibility.PROGRAM_MEMBERS,
+                             minutes_ago=50),
+    }
+
+
+def _slugs(r):
+    assert r.status_code == 200, r.content
+    return [i["slug"] for i in r.json()["items"]]
+
+
+def test_the_library_filters_sorts_and_counts(client):
+    _library_items()
+    lib = f"{URL}/library"
+    teachings = {"type": "TEACHING"}
+    body = client.get(lib, teachings).json()
+    assert body["count"] == 5 and body["next_offset"] is None
+    assert [i["slug"] for i in body["items"]] == ["short-video", "long-audio", "medium-video", "written", "inner"]
+    assert body["items"][0]["media_kind"] == "VIDEO" and body["items"][3]["media_kind"] is None
+    assert body["items"][4]["locked"] is True  # listed, but locked
+
+    assert _slugs(client.get(lib, {**teachings, "kind": "written,audio"})) == ["long-audio", "written"]
+    assert _slugs(client.get(lib, {**teachings, "length": "short,long"})) == ["short-video", "long-audio"]
+    assert _slugs(client.get(lib, {**teachings, "length": "medium"})) == ["medium-video", "inner"]  # 20 and 15 min
+    assert _slugs(client.get(lib, {**teachings, "language": "fr"})) == ["long-audio"]
+    assert _slugs(client.get(lib, {**teachings, "tag": "sleep,nothing"})) == ["long-audio"]
+    assert _slugs(client.get(lib, {**teachings, "open": "true"})) == ["short-video", "long-audio", "written"]
+    assert _slugs(client.get(lib, {**teachings, "q": "audio"})) == ["long-audio"]
+    assert _slugs(client.get(lib, {"channel": "MASTER,FOUNDATION", "type": "UPDATE"})) == ["an-update"]
+    # Written ones have no length: last either way.
+    assert _slugs(client.get(lib, {**teachings, "sort": "SHORTEST"})) == [
+        "short-video", "inner", "medium-video", "long-audio", "written"]
+    assert _slugs(client.get(lib, {**teachings, "sort": "LONGEST"})) == [
+        "long-audio", "medium-video", "inner", "short-video", "written"]
+    assert _slugs(client.get(lib, {**teachings, "sort": "OLDEST"}))[0] == "inner"
+
+    page = client.get(lib, {**teachings, "limit": 2}).json()
+    assert (len(page["items"]), page["count"], page["next_offset"]) == (2, 5, 2)
+    last = client.get(lib, {**teachings, "limit": 2, "offset": 4}).json()
+    assert ([i["slug"] for i in last["items"]], last["next_offset"]) == (["inner"], None)
+    assert client.get(lib, {**teachings, "limit": 0}).json() == {"count": 5, "items": [], "next_offset": None}
+    assert client.get(lib, {"kind": "PODCAST"}).status_code == 422
+    assert "yt-" not in client.get(lib, teachings).content.decode()  # never playable ids
+
+
+def test_library_facets_count_topics_and_languages(client):
+    _library_items()
+    body = client.get(f"{URL}/library/facets", {"type": "TEACHING"}).json()
+    assert body["total"] == 5
+    assert body["topics"] == [{"value": "breath", "label": "Breath", "count": 2},
+                              {"value": "sleep", "label": "Sleep", "count": 1}]
+    assert body["languages"] == [{"value": "en", "label": "en", "count": 4}, {"value": "fr", "label": "fr", "count": 1}]
+    assert client.get(f"{URL}/library/facets", {"type": "TEACHING", "open": "true"}).json()["total"] == 3

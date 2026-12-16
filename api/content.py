@@ -86,6 +86,7 @@ class ItemCardOut(Schema):
     language: str
     cover_image: str | None
     thumbnail: str | None
+    media_kind: str | None = Field(description="The main media's kind (VIDEO or AUDIO); null when it is text only.")
     duration_sec: int | None
     published_at: datetime
     tags: list[str]
@@ -208,7 +209,8 @@ def _card(viewer: Viewer, item: ContentItem, *, saved: set, progress: dict, **ex
     return dict(
         id=item.id, channel=item.channel.code, type=item.type, slug=item.slug, title=item.title,
         summary=item.summary, language=item.language, cover_image=_image(item.cover),
-        thumbnail=_image(primary) or _image(item.cover), duration_sec=primary.duration_sec if primary else None,
+        thumbnail=_image(primary) or _image(item.cover), media_kind=primary.kind if primary else None,
+        duration_sec=primary.duration_sec if primary else None,
         published_at=item.published_at, tags=[ct.tag.slug for ct in item.content_tags.all()],
         link_url=item.link_url or None, link_label=item.link_label or None,
         locked=services.item_locked(viewer, item), saved=item.id in saved,
@@ -279,6 +281,82 @@ def list_items(request, filters: Query[FeedFilters]):
     except ValueError:
         raise HttpError(400, "Invalid cursor") from None
     return FeedOut(items=_cards(viewer, items), next_cursor=next_cursor)
+
+
+def _values(text: str | None, *, upper: bool = True) -> list[str]:
+    """A comma-separated query parameter as a list."""
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    return [p.upper() for p in parts] if upper else parts
+
+
+class LibraryScope(Schema):
+    channel: str | None = Field(None, description="Comma-separated: MASTER, FOUNDATION, INNER_SPACE")
+    type: str | None = Field(None, description="Comma-separated item types, e.g. TEACHING")
+    open: bool = Field(False, description="Only items everyone may open")
+
+
+class LibraryFilters(LibraryScope):
+    kind: str | None = Field(None, description="Comma-separated: VIDEO, AUDIO, WRITTEN (no video or audio)")
+    length: str | None = Field(None, description="Comma-separated: SHORT (under 10 min), MEDIUM (10–30), LONG (over 30)")
+    language: str | None = Field(None, description="Comma-separated language codes, e.g. en,fr")
+    tag: str | None = Field(None, description="Comma-separated tag slugs: any of them")
+    q: str | None = Field(None, max_length=100, description="Words in the title or summary")
+    sort: Literal["NEWEST", "OLDEST", "SHORTEST", "LONGEST"] = "NEWEST"
+    offset: int = Field(0, ge=0)
+    limit: int = Field(20, ge=0, le=services.FEED_MAX, description="0 answers only the count")
+
+
+class LibraryOut(Schema):
+    count: int = Field(description="How many items match, on every page.")
+    items: list[ItemCardOut]
+    next_offset: int | None = Field(description="Pass as `offset` for the next page; null at the end.")
+
+
+class FacetOut(Schema):
+    value: str
+    label: str
+    count: int
+
+
+class LibraryFacetsOut(Schema):
+    total: int
+    topics: list[FacetOut]
+    languages: list[FacetOut] = Field(description="`label` is the code; clients name languages themselves.")
+
+
+def _scope(f: LibraryScope) -> dict:
+    return dict(channels=_values(f.channel), types=_values(f.type), open_only=f.open)
+
+
+@router.get("/library", response=LibraryOut, summary="Browse and search items, filtered and sorted")
+def library(request, filters: Query[LibraryFilters]):
+    """For catalogues with filters, sorting and a total, a page at a time
+    (the app's Learn library). Lists items the viewer may not open as locked
+    cards, like the feed. Feeds that only need newest first use /items."""
+    viewer = _viewer(request)
+    try:
+        qs = services.library_items(
+            **_scope(filters), kinds=_values(filters.kind), lengths=_values(filters.length),
+            languages=_values(filters.language, upper=False), tags=_values(filters.tag, upper=False), query=filters.q,
+        )
+    except ValueError as error:
+        raise HttpError(422, str(error)) from None
+    count = qs.count()
+    page = list(services.sort_library(qs, filters.sort)[filters.offset:filters.offset + filters.limit]) \
+        if filters.limit else []
+    end = filters.offset + len(page)
+    return LibraryOut(count=count, items=_cards(viewer, page),
+                      next_offset=end if filters.limit and end < count else None)
+
+
+@router.get("/library/facets", response=LibraryFacetsOut, summary="Topics and languages, with how many items each")
+def library_facets(request, scope: Query[LibraryScope]):
+    facets = services.library_facets(services.library_items(**_scope(scope)))
+    return LibraryFacetsOut(
+        total=facets["total"],
+        topics=[FacetOut(value=slug, label=name, count=n) for slug, name, n in facets["topics"]],
+        languages=[FacetOut(value=code, label=code, count=n) for code, n in facets["languages"]],
+    )
 
 
 @router.get("/channels/{channel}/items/{slug}", response=ItemOut, summary="An item to read, watch or listen to",

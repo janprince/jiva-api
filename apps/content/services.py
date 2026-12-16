@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q, QuerySet
+from django.db.models import Count, F, OuterRef, Prefetch, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from apps.memberships.services import Viewer
@@ -100,6 +100,94 @@ def feed(*, channel: str | None = None, type: str | None = None, tag: str | None
     more = len(items) > limit
     items = items[:limit]
     return items, (encode_cursor(items[-1]) if more else None)
+
+
+# --- The library: filters, sorting and a total ------------------------------------
+
+LIBRARY_KINDS = ("VIDEO", "AUDIO", "WRITTEN")  # WRITTEN: no main video or audio
+LIBRARY_LENGTHS = {  # by the main media's length, in seconds
+    "SHORT": (None, 600),
+    "MEDIUM": (600, 1800),
+    "LONG": (1800, None),
+}
+LIBRARY_SORTS = ("NEWEST", "OLDEST", "SHORTEST", "LONGEST")
+
+
+def _with_primary(qs: QuerySet) -> QuerySet:
+    primary = ContentMedia.objects.filter(content_item=OuterRef("pk"), role=ContentMedia.Role.PRIMARY)
+    return qs.annotate(
+        primary_kind=Subquery(primary.values("media_asset__kind")[:1]),
+        primary_length=Subquery(primary.values("media_asset__duration_sec")[:1]),
+    )
+
+
+def library_items(*, channels=(), types=(), kinds=(), lengths=(), languages=(), tags=(), open_only=False,
+                  query: str | None = None) -> QuerySet[ContentItem]:
+    """Live items matching every filter given; within one filter, any value
+    matches. Lists items the viewer may not open too (cards mark them locked).
+    Unknown kinds or lengths raise ValueError."""
+    qs = _with_primary(live_items())
+    if channels:
+        qs = qs.filter(channel__code__in=channels)
+    if types:
+        qs = qs.filter(type__in=types)
+    if kinds:
+        if unknown := set(kinds) - set(LIBRARY_KINDS):
+            raise ValueError(f"Unknown kind: {', '.join(sorted(unknown))}")
+        media = [k for k in kinds if k != "WRITTEN"]
+        match = Q(primary_kind__in=media) if media else Q(pk__in=[])
+        if "WRITTEN" in kinds:
+            match |= Q(primary_kind__isnull=True)
+        qs = qs.filter(match)
+    if lengths:
+        if unknown := set(lengths) - set(LIBRARY_LENGTHS):
+            raise ValueError(f"Unknown length: {', '.join(sorted(unknown))}")
+        match = Q(pk__in=[])
+        for name in lengths:
+            low, high = LIBRARY_LENGTHS[name]
+            part = Q(primary_length__isnull=False)
+            if low is not None:
+                part &= Q(primary_length__gte=low)
+            if high is not None:
+                part &= Q(primary_length__lt=high)
+            match |= part
+        qs = qs.filter(match)
+    if languages:
+        qs = qs.filter(language__in=languages)
+    if tags:
+        qs = qs.filter(id__in=ContentTag.objects.filter(tag__slug__in=tags).values("content_item_id"))
+    if open_only:
+        qs = qs.filter(visibility=Visibility.PUBLIC)
+    if query:
+        qs = qs.filter(Q(title__icontains=query) | Q(summary__icontains=query))
+    return qs
+
+
+def sort_library(qs: QuerySet, sort: str) -> QuerySet:
+    """Items without a length (written ones) come last when sorting by length."""
+    return qs.order_by(*{
+        "NEWEST": ("-published_at", "-id"),
+        "OLDEST": ("published_at", "id"),
+        "SHORTEST": (F("primary_length").asc(nulls_last=True), "-published_at", "-id"),
+        "LONGEST": (F("primary_length").desc(nulls_last=True), "-published_at", "-id"),
+    }[sort])
+
+
+def library_facets(qs: QuerySet) -> dict:
+    """How many of `qs` carry each tag and each language."""
+    ids = qs.values("id")
+    topics = (
+        ContentTag.objects.filter(content_item_id__in=ids)
+        .values("tag__slug", "tag__name").annotate(n=Count("content_item_id", distinct=True)).order_by("-n", "tag__name")
+    )
+    languages = (
+        ContentItem.objects.filter(id__in=ids).values("language").annotate(n=Count("id")).order_by("-n", "language")
+    )
+    return {
+        "total": qs.count(),
+        "topics": [(t["tag__slug"], t["tag__name"], t["n"]) for t in topics],
+        "languages": [(row["language"], row["n"]) for row in languages],
+    }
 
 
 def live_item(channel: str, slug: str) -> ContentItem | None:
