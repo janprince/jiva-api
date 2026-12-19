@@ -23,8 +23,8 @@ from apps.content.models import (
     Campaign, Channel, ContentItem, Event, EventRsvp, Inspiration, ShareTemplate, SiteBlock, Tag,
 )
 from apps.content.services import ItemLocked, RsvpRefused
-from apps.core import storage
 from apps.core.models import PublishStatus
+from apps.media.files import file_url
 from apps.memberships.services import Viewer
 from apps.payments import services as payments
 
@@ -45,19 +45,6 @@ def _viewer(request) -> Viewer:
 def _image(asset) -> str | None:
     return (asset.thumbnail or None) if asset else None
 
-
-def _file_url(asset) -> str | None:
-    """A file in our own storage: a link that expires for a members-only file,
-    the public address otherwise. None for YouTube and Vimeo, or when storage
-    is not set up. Call only after access was checked."""
-    if asset is None or asset.provider != asset.Provider.R2 or not asset.storage_key:
-        return None
-    try:
-        if asset.is_private:
-            return storage.download_url(asset.storage_key, expires=60 * 60)
-        return storage.public_url(asset.storage_key) if settings.R2_PUBLIC_URL else None
-    except storage.StorageError:
-        return None
 
 
 # --- Schemas ---------------------------------------------------------------------
@@ -377,7 +364,7 @@ def get_item(request, channel: str, slug: str):
         media=[
             MediaOut(role=m.role, kind=m.media_asset.kind, language=m.media_asset.language, title=m.media_asset.title,
                      provider=m.media_asset.provider, provider_id=m.media_asset.provider_id,
-                     url=_file_url(m.media_asset), duration_sec=m.media_asset.duration_sec,
+                     url=file_url(m.media_asset), duration_sec=m.media_asset.duration_sec,
                      thumbnail=_image(m.media_asset))
             for m in item.media.all()
         ],
@@ -651,7 +638,7 @@ def get_inspiration(request, identifier: str):
     around = [i for i in (inspiration, previous, following, *more) if i is not None]
     saved = services.saved_inspiration_ids(viewer, around)
     audio = inspiration.audio
-    audio_url = _file_url(audio)  # YouTube and Vimeo readings are not offered
+    audio_url = file_url(audio)  # YouTube and Vimeo readings are not offered
     return dict(
         _inspiration_out(inspiration),
         body=inspiration.body, reading_time_minutes=_reading_minutes(inspiration),

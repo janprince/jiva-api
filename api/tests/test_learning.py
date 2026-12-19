@@ -132,3 +132,31 @@ def test_outline_queries_do_not_grow_with_lessons(client, auth, course, django_a
         make_lesson(course, n)
     with django_assert_max_num_queries(12):
         assert len(client.get(f"{URL}/courses/path-to-truth", **auth).json()["lessons"]) == 23
+
+
+def test_lessons_say_what_they_are_and_our_own_files_come_with_a_link(client, auth, course):
+    from apps.learning.models import LessonMedia
+    from apps.media.models import MediaAsset
+
+    talk = make_lesson(course, 5, slug="evening-talk", languages=())
+    asset = MediaAsset.objects.create(
+        kind=MediaAsset.Kind.AUDIO, provider=MediaAsset.Provider.R2, storage_key="lessons/evening.m4a",
+        language="en", duration_sec=900, is_private=True,
+    )
+    LessonMedia.objects.create(lesson=talk, media_asset=asset, language="en")
+    make_lesson(course, 6, slug="reading", languages=())
+
+    rows = lessons_by_slug(client.get(f"{URL}/courses/path-to-truth", **auth).json())
+    assert (rows["evening-talk"]["kind"], rows["the-breath"]["kind"], rows["reading"]["kind"]) == (
+        "AUDIO", "VIDEO", None,
+    )
+    body = client.get(f"{URL}/courses/path-to-truth/lessons/evening-talk", **auth).json()
+    [media] = body["media"]
+    assert media["kind"] == "AUDIO" and "lessons/evening.m4a" in media["url"]
+    vimeo = client.get(f"{URL}/courses/path-to-truth/lessons/the-breath", **auth).json()["media"][0]
+    assert vimeo["url"] is None
+
+
+def test_locked_lessons_carry_no_file_link(client, course):
+    body = client.get(f"{URL}/courses/path-to-truth", **{}).json()
+    assert all("url" not in row for row in body["lessons"])

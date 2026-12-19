@@ -16,6 +16,7 @@ from ninja.errors import HttpError
 from apps.learning import services
 from apps.learning.models import Course, Lesson
 from apps.learning.services import LessonLocked, Viewer
+from apps.media.files import file_url
 from apps.memberships import access_requests
 from apps.memberships.access_requests import AccessRequestRefused
 from apps.memberships.models import AccessRequest, Program
@@ -60,6 +61,7 @@ class LessonRowOut(Schema):
     locked: bool
     thumbnail: str | None
     duration_sec: int | None
+    kind: str | None = Field(description="VIDEO or AUDIO; None for a lesson with no media (read only).")
     position_sec: int
     completed: bool
 
@@ -70,8 +72,10 @@ class CourseDetailOut(CourseOut):
 
 class PlayableOut(Schema):
     language: str
+    kind: str
     provider: str
     provider_id: str
+    url: str | None = Field(description="A link to play a file kept in our storage (R2); None for YouTube and Vimeo.")
     duration_sec: int | None
     thumbnail: str | None
 
@@ -141,6 +145,7 @@ def _lesson_row(lesson: Lesson, *, locked: bool, progress) -> LessonRowOut:
         position=lesson.position, is_preview=lesson.is_preview, locked=locked,
         thumbnail=(cover.thumbnail or None) if cover else None,
         duration_sec=cover.duration_sec if cover else None,
+        kind=cover.kind if cover else None,
         position_sec=progress.position_sec if progress else 0,
         completed=bool(progress and progress.completed_at),
     )
@@ -148,8 +153,8 @@ def _lesson_row(lesson: Lesson, *, locked: bool, progress) -> LessonRowOut:
 
 def _playable(language: str, asset) -> PlayableOut:
     return PlayableOut(
-        language=language, provider=asset.provider, provider_id=asset.provider_id,
-        duration_sec=asset.duration_sec, thumbnail=asset.thumbnail or None,
+        language=language, kind=asset.kind, provider=asset.provider, provider_id=asset.provider_id,
+        url=file_url(asset), duration_sec=asset.duration_sec, thumbnail=asset.thumbnail or None,
     )
 
 
