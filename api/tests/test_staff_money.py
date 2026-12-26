@@ -188,6 +188,15 @@ def test_an_event_ends_after_it_starts(client, office):
     assert r.status_code == 422 and "after the start" in str(r.json())
 
 
+def test_staff_set_an_online_event_and_its_join_link(client, office):
+    body = {"title": "Evening talk", "slug": "evening-talk", "starts_at": "2027-01-02T18:00:00Z",
+            "format": "HYBRID", "online_url": "https://meet.example/talk", "status": "PUBLISHED"}
+    r = send(client, "post", "/events", body, office)
+    assert r.status_code in (200, 201), r.json()
+    assert (r.json()["format"], r.json()["online_url"]) == ("HYBRID", "https://meet.example/talk")
+    assert send(client, "post", "/events", {**body, "slug": "x", "format": "PODCAST"}, office).status_code == 422
+
+
 def test_campaigns_show_what_they_raised(client, office, ama):
     water = Campaign.objects.create(slug="water", title="Water", status="ACTIVE", goal_amount_minor=50_000)
     give(client, office, 10_000, campaign_id=str(water.id), person_id=str(ama.id))
