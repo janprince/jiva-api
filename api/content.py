@@ -499,17 +499,26 @@ def list_events(request, when: Literal["upcoming", "past"] = "upcoming", limit: 
     return [_event_out(e, viewer, mine.get(e.id)) for e in events]
 
 
-@events_router.get("/{slug}", response=EventDetailOut, summary="An event")
-def get_event(request, slug: str):
+def _event_lookup(identifier: str) -> dict:
+    """An event by id or slug: the app keeps ids, links use slugs."""
+    try:
+        return {"pk": UUID(identifier)}
+    except ValueError:
+        return {"slug": identifier}
+
+
+@events_router.get("/{identifier}", response=EventDetailOut, summary="An event",
+                   description="By id or slug.")
+def get_event(request, identifier: str):
     viewer = _viewer(request)
-    event = get_object_or_404(services.published_events(), slug=slug)
+    event = get_object_or_404(services.published_events(), **_event_lookup(identifier))
     return _event_out(event, viewer, services.rsvps_for(viewer, [event]).get(event.id), body=event.body)
 
 
-@events_router.put("/{slug}/rsvp", response=RsvpOut, auth=bearer_auth, summary="Answer an event",
-                   description="409 when the event is full or not taking answers.")
-def rsvp(request, slug: str, body: RsvpIn):
-    event = get_object_or_404(Event.objects.exclude(status=Event.Status.DRAFT), slug=slug)
+@events_router.put("/{identifier}/rsvp", response=RsvpOut, auth=bearer_auth, summary="Answer an event",
+                   description="By id or slug. 409 when the event is full or not taking answers.")
+def rsvp(request, identifier: str, body: RsvpIn):
+    event = get_object_or_404(Event.objects.exclude(status=Event.Status.DRAFT), **_event_lookup(identifier))
     try:
         answer = services.rsvp(_viewer(request), event, body.status)
     except RsvpRefused as e:

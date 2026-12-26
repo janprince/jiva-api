@@ -194,6 +194,7 @@ def test_events_by_days_and_centre(client):
     assert [e["slug"] for e in client.get("/v1/events", {"centre": "accra"}).json()] == ["soon"]
     listed = client.get("/v1/events").json()
     assert listed[0]["id"] == str(soon.id)
+    assert client.get(f"/v1/events/{soon.id}").json()["slug"] == "soon"  # by id as well as slug
 
 
 def test_campaigns(client):

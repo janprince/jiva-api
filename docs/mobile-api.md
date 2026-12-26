@@ -1302,7 +1302,7 @@ curl -X GET "$API/v1/events" \
 
 ### An event
 
-Sign-in optional. `body` is Markdown.
+Sign-in optional. `body` is Markdown. Opens by id or slug (`/v1/events/<id>` works too), and so does answering it.
 
 ```bash
 curl -X GET "$API/v1/events/annual-retreat" \
