@@ -149,6 +149,53 @@ def test_events_and_rsvp(client, sms_outbox, auth):
     assert client.put("/v1/events/retreat/rsvp", {"status": "MAYBE"}, content_type="application/json", **other).status_code == 422
 
 
+def test_online_events_give_their_link_only_to_those_who_may_join(client, sms_outbox, auth):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    make_event("talk", format="ONLINE", online_url="https://meet.example/talk")
+    make_event("circle", format="HYBRID", online_url="https://meet.example/circle", capacity=10)
+    make_event("unlinked", format="ONLINE")
+    make_event("in-accra", location="Accra")
+    started = make_event("started", format="ONLINE", online_url="https://meet.example/now", days=0)
+    started.starts_at = timezone.now() - timedelta(hours=1)
+    started.save()
+
+    def joins(**who):
+        return {e["slug"]: (e["format"], e["online_join"]) for e in client.get("/v1/events", **who).json()}
+
+    guest = joins()
+    assert guest["talk"] == ("ONLINE", {"available": False, "url": None, "reason": "SIGN_IN"})
+    assert guest["in-accra"] == ("IN_PERSON", {"available": False, "url": None, "reason": "NOT_ONLINE"})
+
+    member = joins(**auth)
+    assert member["talk"][1] == {"available": True, "url": "https://meet.example/talk", "reason": ""}
+    assert member["unlinked"][1]["reason"] == "NO_LINK"
+    assert member["circle"][1]["reason"] == "RSVP"  # places are limited: answer first
+    # No end time: still joinable for a while after it starts (it has left the upcoming list).
+    assert client.get("/v1/events/started", **auth).json()["online_join"]["available"] is True
+
+    client.put("/v1/events/circle/rsvp", {"status": "GOING"}, content_type="application/json", **auth)
+    assert joins(**auth)["circle"][1]["url"] == "https://meet.example/circle"
+
+    client.put("/v1/events/circle/rsvp", {"status": "NOT_GOING"}, content_type="application/json", **auth)
+    assert joins(**auth)["circle"][1]["reason"] == "RSVP"
+
+
+def test_events_by_days_and_centre(client):
+    from apps.community.models import Centre
+
+    accra = Centre.objects.create(name="Accra", slug="accra", city="Accra")
+    soon = make_event("soon", days=3, centre=accra)
+    make_event("later", days=40)
+    day = soon.starts_at.date().isoformat()
+    assert [e["slug"] for e in client.get("/v1/events", {"from": day, "to": day}).json()] == ["soon"]
+    assert [e["slug"] for e in client.get("/v1/events", {"centre": "accra"}).json()] == ["soon"]
+    listed = client.get("/v1/events").json()
+    assert listed[0]["id"] == str(soon.id)
+
+
 def test_campaigns(client):
     Campaign.objects.create(slug="water", title="Clean water", status="ACTIVE", goal_amount_minor=500000, body="Wells.")
     Campaign.objects.create(slug="done", title="Finished", status="CLOSED")

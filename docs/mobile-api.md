@@ -1255,7 +1255,18 @@ curl -X GET "$API/v1/content/me/continue" \
 
 ### Upcoming events
 
-Sign-in optional. `?when=past` for past ones. `spots_left` is null when there is no limit; `my_rsvp` is the person's answer, or null.
+Sign-in optional. `?when=past` for past ones. `?from=2027-01-01&to=2027-01-31` narrows the days the events start on (a calendar month); `?centre=accra` shows one centre's. `spots_left` is null when there is no limit; `my_rsvp` is the person's answer, or null.
+
+`format` is `IN_PERSON`, `ONLINE` or `HYBRID`. `online_join` says whether this person may join online now, and gives the link when they may. Otherwise `reason` says why not:
+
+| `reason` | Meaning |
+|---|---|
+| `NOT_ONLINE` | The event is in person only. |
+| `SIGN_IN` | Sign in to get the link. |
+| `RSVP` | Places are limited: answer `GOING` first. |
+| `NO_LINK` | The office has not added the link yet. |
+| `ENDED` | The event is over. An event with no end time can be joined for 6 hours after it starts. |
+| `CANCELLED` | The event was cancelled. |
 
 ```bash
 curl -X GET "$API/v1/events" \
@@ -1267,6 +1278,7 @@ curl -X GET "$API/v1/events" \
 ```json
 [
   {
+    "id": "019b4e2a-6c1d-7a43-9f0e-2d5b8c7a1e30",
     "slug": "annual-retreat",
     "title": "Annual Retreat",
     "summary": "Three days of practice.",
@@ -1281,7 +1293,9 @@ curl -X GET "$API/v1/events" \
     "spots_left": 200,
     "registration_url": null,
     "status": "PUBLISHED",
-    "my_rsvp": null
+    "my_rsvp": null,
+    "format": "HYBRID",
+    "online_join": {"available": false, "url": null, "reason": "RSVP"}
   }
 ]
 ```
@@ -1299,6 +1313,7 @@ curl -X GET "$API/v1/events/annual-retreat" \
 
 ```json
 {
+  "id": "019b4e2a-6c1d-7a43-9f0e-2d5b8c7a1e30",
   "slug": "annual-retreat",
   "title": "Annual Retreat",
   "summary": "Three days of practice.",
@@ -1314,6 +1329,8 @@ curl -X GET "$API/v1/events/annual-retreat" \
   "registration_url": null,
   "status": "PUBLISHED",
   "my_rsvp": null,
+  "format": "HYBRID",
+  "online_join": {"available": false, "url": null, "reason": "RSVP"},
   "body": ""
 }
 ```

@@ -199,8 +199,15 @@ class EventStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
+class EventFormat(models.TextChoices):
+    IN_PERSON = "IN_PERSON", "In person"
+    ONLINE = "ONLINE", "Online"
+    HYBRID = "HYBRID", "In person and online"
+
+
 class Event(Model):
     Status = EventStatus
+    Format = EventFormat
 
     slug = models.SlugField(max_length=200, unique=True)
     title = models.CharField(max_length=255)
@@ -214,6 +221,9 @@ class Event(Model):
     address = models.CharField(max_length=500, blank=True)
     capacity = models.PositiveIntegerField(null=True, blank=True, help_text="Empty: no limit.")
     registration_url = models.URLField(blank=True, help_text="An outside sign-up page, if any.")
+    format = models.CharField(max_length=10, choices=Format.choices, default=Format.IN_PERSON)
+    online_url = models.URLField(blank=True, help_text="Where to join online. Only signed-in people are given it; "
+                                 "when places are limited, only those going.")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     legacy_id = models.CharField(max_length=100, unique=True, null=True, blank=True)
 
@@ -221,6 +231,7 @@ class Event(Model):
         db_table = "event"
         constraints = [
             one_of("status", EventStatus, table="event"),
+            one_of("format", EventFormat, table="event"),
             models.CheckConstraint(condition=Q(ends_at__isnull=True) | Q(ends_at__gte=models.F("starts_at")),
                                    name="event_ends_after_start"),
         ]

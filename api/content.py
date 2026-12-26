@@ -8,13 +8,14 @@ items. Locked items are listed without their body or playable ids (see
 apps/content/services.py).
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from django.conf import settings
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from ninja import Field, Query, Router, Schema, Status
 from ninja.errors import HttpError
 
@@ -136,7 +137,15 @@ class CentreRefOut(Schema):
     name: str
 
 
+class OnlineJoinOut(Schema):
+    available: bool
+    url: str | None = Field(description="Only when available.")
+    reason: str = Field(description="Why it is not available: NOT_ONLINE, SIGN_IN, RSVP (places are limited: "
+                                    "answer GOING first), NO_LINK, ENDED or CANCELLED. Empty when available.")
+
+
 class EventOut(Schema):
+    id: UUID
     slug: str
     title: str
     summary: str
@@ -152,6 +161,8 @@ class EventOut(Schema):
     registration_url: str | None
     status: str
     my_rsvp: str | None
+    format: str = Field(description="IN_PERSON, ONLINE or HYBRID.")
+    online_join: OnlineJoinOut
 
 
 class EventDetailOut(EventOut):
@@ -214,8 +225,33 @@ def _live_item_by_id(item_id: UUID) -> ContentItem:
     return get_object_or_404(services.live_items(), id=item_id)
 
 
-def _event_out(event: Event, my_rsvp: str | None, **extra) -> dict:
+# An event with no end time can be joined this long after it starts.
+NO_END_JOINABLE_FOR = timedelta(hours=6)
+
+
+def _online_join(event: Event, viewer: Viewer, my_rsvp: str | None) -> OnlineJoinOut:
+    """The join link goes to signed-in people only, and to those going when
+    places are limited, while the event has not ended."""
+    def no(reason: str) -> OnlineJoinOut:
+        return OnlineJoinOut(available=False, url=None, reason=reason)
+    if event.format == Event.Format.IN_PERSON:
+        return no("NOT_ONLINE")
+    if event.status == Event.Status.CANCELLED:
+        return no("CANCELLED")
+    if (event.ends_at or event.starts_at + NO_END_JOINABLE_FOR) < timezone.now():
+        return no("ENDED")
+    if not viewer.is_signed_in:
+        return no("SIGN_IN")
+    if not event.online_url:
+        return no("NO_LINK")
+    if event.capacity is not None and my_rsvp != EventRsvp.Status.GOING:
+        return no("RSVP")
+    return OnlineJoinOut(available=True, url=event.online_url, reason="")
+
+
+def _event_out(event: Event, viewer: Viewer, my_rsvp: str | None, **extra) -> dict:
     return dict(
+        id=event.id, format=event.format, online_join=_online_join(event, viewer, my_rsvp),
         slug=event.slug, title=event.title, summary=event.summary, cover_image=_image(event.cover),
         starts_at=event.starts_at, ends_at=event.ends_at, location=event.location, address=event.address,
         centre=CentreRefOut(slug=event.centre.slug, name=event.centre.name) if event.centre else None,
@@ -443,20 +479,31 @@ def list_site_blocks(request, site: SiteBlock.Site, kind: SiteBlock.Kind | None 
 
 
 @events_router.get("", response=list[EventOut], summary="Events")
-def list_events(request, when: Literal["upcoming", "past"] = "upcoming", limit: int = Query(20, ge=1, le=100)):
+def list_events(request, when: Literal["upcoming", "past"] = "upcoming", limit: int = Query(20, ge=1, le=100),
+                start: date | None = Query(None, alias="from", description="Starting on or after this day (UTC)."),
+                end: date | None = Query(None, alias="to", description="Starting on or before this day (UTC)."),
+                centre: str | None = Query(None, description="A centre's slug: only its events.")):
     """Upcoming events soonest first, or past events most recent first.
-    Cancelled events are included, marked by `status`."""
+    Cancelled events are included, marked by `status`. `from` and `to` narrow
+    the days, e.g. one month for a calendar."""
     viewer = _viewer(request)
-    events = list((services.upcoming_events() if when == "upcoming" else services.past_events())[:limit])
+    events = services.upcoming_events() if when == "upcoming" else services.past_events()
+    if start:
+        events = events.filter(starts_at__date__gte=start)
+    if end:
+        events = events.filter(starts_at__date__lte=end)
+    if centre:
+        events = events.filter(centre__slug=centre)
+    events = list(events[:limit])
     mine = services.rsvps_for(viewer, events)
-    return [_event_out(e, mine.get(e.id)) for e in events]
+    return [_event_out(e, viewer, mine.get(e.id)) for e in events]
 
 
 @events_router.get("/{slug}", response=EventDetailOut, summary="An event")
 def get_event(request, slug: str):
     viewer = _viewer(request)
     event = get_object_or_404(services.published_events(), slug=slug)
-    return _event_out(event, services.rsvps_for(viewer, [event]).get(event.id), body=event.body)
+    return _event_out(event, viewer, services.rsvps_for(viewer, [event]).get(event.id), body=event.body)
 
 
 @events_router.put("/{slug}/rsvp", response=RsvpOut, auth=bearer_auth, summary="Answer an event",
