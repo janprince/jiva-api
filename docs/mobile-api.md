@@ -26,7 +26,7 @@ API=http://localhost:8000
 | Calling the API | `Authorization: Bearer <access_token>`. |
 | Optional sign-in | Endpoints marked *optional* work for guests; send the token whenever you have one, because it unlocks members' content, progress and saved state. An expired or broken token gets `401` (refresh and retry), never a guest answer. |
 | Locked things | Lists show locked courses, lessons and items with `locked: true` (title, thumbnail and duration only, never a video id). Opening one gives `403` with a `detail` you can show. |
-| Errors | `{"detail": "…"}` with `400`, `401`, `403`, `404`, `409` or `503`. Validation problems are `422` with `{"detail": [{"field": "…", "message": "…"}]}`. |
+| Errors | `{"detail": "…"}` with `400`, `401`, `403`, `404`, `409` or `503`. Validation problems are `422` with `{"detail": [{"field": "…", "message": "…"}]}`; an entry may add a `code` the app can act on (e.g. `field_pending`, `nothing_changed`). |
 | Progress | Save on pause, on leaving the screen and every 30–60 seconds while playing; not every second. |
 
 ## Contents
@@ -664,8 +664,9 @@ curl -X POST "$API/v1/me/changes" \
   `after_label`, as `CENTRE` changes carry centre names. Fields equal to the
   record are dropped; if none are left the
   answer is `422`.
-- A field already waiting answers `422` naming it (`{"field": "profession"}`);
-  other fields can go in a new request.
+- A field already waiting answers `422` naming it, with `code:
+  "field_pending"`; other fields can go in a new request. Nothing left to
+  change gives `code: "nothing_changed"`.
 - The request's `status` is `PENDING`, `APPROVED`, `PARTLY_APPROVED`,
   `DECLINED` or `WITHDRAWN`; each change's is `PENDING`, `APPROVED`,
   `DECLINED` (with a `reason` to show) or `WITHDRAWN`.

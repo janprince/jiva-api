@@ -63,7 +63,9 @@ def test_a_change_waits_for_the_office_then_is_written(client, ama, centres, sta
 
     # The same field again while it waits: refused, naming the field.
     again = client.post(f"{ME}/changes", {"changes": {"PROFESSION": "Teacher"}}, **JSON, **auth)
-    assert again.status_code == 422 and again.json()["detail"][0]["field"] == "profession"
+    assert again.status_code == 422
+    assert again.json()["detail"] == [{"field": "profession", "code": "field_pending",
+                                       "message": "A change to this is already waiting for the office."}]
 
     secretary = h(staff("SECRETARY", name="Esi"))
     queue = client.get(f"{STAFF}/profile-changes", **secretary).json()
@@ -102,7 +104,8 @@ def test_a_change_waits_for_the_office_then_is_written(client, ama, centres, sta
 
 def test_withdrawing_and_refusals(client, ama):
     person, auth = ama
-    assert client.post(f"{ME}/changes", {"changes": {"NAME": "Ama Mensah"}}, **JSON, **auth).status_code == 422
+    same = client.post(f"{ME}/changes", {"changes": {"NAME": "Ama Mensah"}}, **JSON, **auth)
+    assert same.status_code == 422 and same.json()["detail"][0]["code"] == "nothing_changed"
     for wrong in ({"DATE_OF_BIRTH": "2999-01-01"}, {"GENDER": "OTHER"}, {"COUNTRY": "Narnia"}, {"PHONE": "12"}):
         assert client.post(f"{ME}/changes", {"changes": wrong}, **JSON, **auth).status_code == 422, wrong
     bad = client.post(f"{ME}/changes", {"changes": {"DATE_OF_BIRTH": "2999-01-01", "GENDER": "OTHER"}},

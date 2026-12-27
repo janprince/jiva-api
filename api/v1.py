@@ -48,11 +48,18 @@ api.add_router("", forms_router)
 @api.exception_handler(ValidationError)
 def validation_error(request, exc: ValidationError):
     """Model validation (choices, unique slugs, database rules, phone numbers)
-    as 422, with the field at fault where there is one."""
+    as 422, with the field at fault where there is one, and a `code` where
+    the error has one."""
+    def entry(field, error):
+        item = {"field": field, "message": " ".join(error.messages)}
+        if error.code:  # set where clients act on it (e.g. "field_pending")
+            item["code"] = error.code
+        return item
+
     if hasattr(exc, "error_dict"):
-        detail = [{"field": f, "message": m} for f, msgs in exc.message_dict.items() for m in msgs]
+        detail = [entry(f, e) for f, errors in exc.error_dict.items() for e in errors]
     else:
-        detail = [{"field": None, "message": m} for m in exc.messages]
+        detail = [entry(None, e) for e in exc.error_list]
     return api.create_response(request, {"detail": detail}, status=422)
 
 

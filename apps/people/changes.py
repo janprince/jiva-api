@@ -145,11 +145,13 @@ def submit(person: Person, changes: dict[str, object], note: str = "") -> Profil
         if value != now[field]:
             wanted[field] = value
     if not wanted:
-        raise ValidationError({"changes": ["Nothing here differs from your record."]})
+        raise ValidationError({"changes": ValidationError("Nothing here differs from your record.",
+                                                           code="nothing_changed")})
     waiting = set(ProfileChange.objects.filter(person=person, status=ProfileChangeStatus.PENDING, field__in=wanted)
                   .values_list("field", flat=True))
     if waiting:
-        raise ValidationError({f.lower(): ["A change to this is already waiting for the office."] for f in waiting})
+        raise ValidationError({f.lower(): ValidationError("A change to this is already waiting for the office.",
+                                                          code="field_pending") for f in waiting})
     req = ProfileChangeRequest.objects.create(person=person, note=note.strip())
     try:
         with transaction.atomic():
@@ -161,7 +163,8 @@ def submit(person: Person, changes: dict[str, object], note: str = "") -> Profil
                 for field, value in wanted.items()
             ])
     except IntegrityError:  # the same field sent twice at once
-        raise ValidationError({"changes": ["A change to this is already waiting for the office."]}) from None
+        raise ValidationError({"changes": ValidationError("A change to this is already waiting for the office.",
+                                                          code="field_pending")}) from None
     return req
 
 
