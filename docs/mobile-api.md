@@ -38,7 +38,8 @@ API=http://localhost:8000
 5. [Events](#5-events)
 6. [Campaigns](#6-campaigns)
 7. [Payments](#7-payments)
-8. [Not built yet](#8-not-built-yet)
+8. [Centres](#8-centres)
+9. [Not built yet](#9-not-built-yet)
 
 ## 1. Signing up and signing in
 
@@ -1706,7 +1707,65 @@ curl -X POST "$API/v1/payments/checkout" \
 }
 ```
 
-## 8. Not built yet
+## 8. Centres
+
+### Centres
+
+Sign-in optional. By name, or nearest first with `?lat=5.6&lng=-0.2` (centres without a map pin come last). `service_times` are the regular weekly sittings (`weekday` 1 Monday … 7 Sunday, `time` in the centre's own clock) with when each next starts. Signing in adds `is_my_centre` (the person's primary centre), `is_following`, and the group chat links; guests get `has_group_links` only.
+
+```bash
+curl -X GET "$API/v1/centres?lat=5.6&lng=-0.2" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+[
+  {
+    "id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e",
+    "slug": "accra",
+    "name": "Accra Centre",
+    "city": "Accra",
+    "address": "Osu",
+    "country": "GH",
+    "description": "",
+    "image": null,
+    "leader": {"name": "Kofi Mensah", "title": "Centre Director", "image": null},
+    "member_count": 120,
+    "contact_email": "accra@example.org",
+    "contact_phone": "+233200000000",
+    "latitude": "5.603700",
+    "longitude": "-0.187000",
+    "distance_km": 1.4,
+    "service_times": [
+      {"title": "Sunday meditation", "weekday": 7, "time": "08:00", "duration_minutes": 60,
+       "next_starts_at": "2027-01-03T08:00:00Z"}
+    ],
+    "upcoming_events_count": 2,
+    "has_group_links": true,
+    "whatsapp_link": "https://chat.whatsapp.com/…",
+    "telegram_link": null,
+    "is_my_centre": true,
+    "is_following": false
+  }
+]
+```
+
+### A centre
+
+Sign-in optional. By id or slug; `?lat=&lng=` adds `distance_km`. Its events: `GET /v1/events?centre=<slug>`.
+
+### Follow a centre
+
+Sign-in required. `PUT` follows, `DELETE` stops; both answer `{"is_following": …}` and are safe to repeat.
+
+```bash
+curl -X PUT "$API/v1/centres/accra/follow" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+## 9. Not built yet
 
 | What | Notes |
 |---|---|

@@ -63,3 +63,44 @@ class CentreAffiliation(Model):
                 fields=["person"], condition=Q(is_primary=True), name="centre_affiliation_one_primary"
             ),
         ]
+
+
+class ServiceTime(Model):
+    """A centre's regular sitting: the same weekday and time every week
+    ("Sundays, 8:00, meditation"). Times are the centre's own clock."""
+
+    class Weekday(models.IntegerChoices):
+        MONDAY = 1, "Monday"
+        TUESDAY = 2, "Tuesday"
+        WEDNESDAY = 3, "Wednesday"
+        THURSDAY = 4, "Thursday"
+        FRIDAY = 5, "Friday"
+        SATURDAY = 6, "Saturday"
+        SUNDAY = 7, "Sunday"
+
+    centre = models.ForeignKey(Centre, on_delete=models.CASCADE, related_name="service_times")
+    title = models.CharField(max_length=200, help_text="e.g. Sunday meditation")
+    weekday = models.PositiveSmallIntegerField(choices=Weekday.choices)
+    starts_at = models.TimeField(help_text="The centre's local time.")
+    duration_minutes = models.PositiveSmallIntegerField(default=60)
+    is_active = models.BooleanField(default=True, help_text="Untick to pause it without deleting it.")
+
+    class Meta:
+        db_table = "centre_service_time"
+        ordering = ["centre", "weekday", "starts_at"]
+        constraints = [models.CheckConstraint(condition=Q(weekday__gte=1, weekday__lte=7),
+                                              name="centre_service_time_weekday_valid")]
+
+    def __str__(self) -> str:
+        return f"{self.centre} · {self.title}"
+
+
+class CentreFollow(Model):
+    """Someone keeping up with a centre that is not (or not only) their own."""
+
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="centre_follows")
+    centre = models.ForeignKey(Centre, on_delete=models.CASCADE, related_name="follows")
+
+    class Meta:
+        db_table = "centre_follow"
+        constraints = [models.UniqueConstraint(fields=["person", "centre"], name="centre_follow_once")]

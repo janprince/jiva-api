@@ -30,7 +30,7 @@ from ninja import ModelSchema, Query, Router, Schema, Status
 from ninja.errors import HttpError
 from pydantic import create_model
 
-from apps.community.models import Centre
+from apps.community.models import Centre, ServiceTime
 from apps.content.models import TeachingTopic, Campaign, CampaignImage, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, Inspiration, ShareTemplate, SiteBlock, Tag
 from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, Practice
 from apps.media.models import MediaAsset
@@ -335,6 +335,9 @@ editable("/volunteer-opportunities", VolunteerOpportunity, perms=CONTENT, filter
 editable("/campaign-images", CampaignImage, perms=(Perm.CAMPAIGNS,), filters={"campaign_id": "campaign_id"},
          ordering=("position", "created_at"), drafts_only_delete=False)
 editable("/centres", Centre, perms=(Perm.CENTRES,), search=("name", "city"), ordering=("name",), drafts_only_delete=False)
+# A centre's regular weekly sittings, shown on its page in the app and websites.
+editable("/centre-service-times", ServiceTime, perms=(Perm.CENTRES,), filters={"centre_id": "centre_id"},
+         search=("title",), ordering=("centre__name", "weekday", "starts_at"), drafts_only_delete=False)
 
 
 # --- Event answers ---------------------------------------------------------------------------

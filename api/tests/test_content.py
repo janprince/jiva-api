@@ -274,7 +274,8 @@ def test_centres_are_public_with_their_leader_and_members(client):
     CentreAffiliation.objects.create(person=Person.objects.create(given_name="Ama"), centre=accra, is_primary=True)
     (c,) = client.get("/v1/centres").json()
     assert (c["slug"], c["member_count"], c["leader"]["title"]) == ("accra", 1, "Director")
-    assert "whatsapp" not in str(c)
+    assert "chat.whatsapp.com" not in str(c)  # group links are for signed-in people
+    assert (c["has_group_links"], c["whatsapp_link"]) == (True, None)
     assert client.get("/v1/centres/closed").status_code == 404
 
 

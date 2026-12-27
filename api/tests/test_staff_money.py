@@ -197,6 +197,18 @@ def test_staff_set_an_online_event_and_its_join_link(client, office):
     assert send(client, "post", "/events", {**body, "slug": "x", "format": "PODCAST"}, office).status_code == 422
 
 
+def test_staff_set_a_centre_s_weekly_sittings(client, office):
+    from apps.community.models import Centre
+
+    accra = Centre.objects.create(name="Accra", slug="accra")
+    body = {"centre_id": str(accra.id), "title": "Sunday meditation", "weekday": 7, "starts_at": "08:00"}
+    r = send(client, "post", "/centre-service-times", body, office)
+    assert r.status_code in (200, 201), r.json()
+    assert send(client, "post", "/centre-service-times", {**body, "weekday": 8}, office).status_code == 422
+    rows = get(client, f"/centre-service-times?centre_id={accra.id}", office)["items"]
+    assert [(t["title"], t["weekday"]) for t in rows] == [("Sunday meditation", 7)]
+
+
 def test_campaigns_show_what_they_raised(client, office, ama):
     water = Campaign.objects.create(slug="water", title="Water", status="ACTIVE", goal_amount_minor=50_000)
     give(client, office, 10_000, campaign_id=str(water.id), person_id=str(ama.id))
