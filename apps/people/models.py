@@ -41,6 +41,11 @@ class Person(Model):
     hometown = models.CharField(max_length=255, blank=True)
     profession = models.CharField(max_length=255, blank=True)
     photo = models.CharField(max_length=500, blank=True, help_text="Storage key of the profile photo.")
+    # What the person lets others see or do (the app's privacy switches).
+    leader_may_contact = models.BooleanField(default=True, help_text="Their centre leader may reach out.")
+    show_name_in_groups = models.BooleanField(default=True, help_text="First name shown in group member lists.")
+    show_name_on_testimonies = models.BooleanField(
+        default=False, help_text="Name on new testimonies; otherwise \"A member\".")
     legacy_id = models.CharField(
         max_length=64, null=True, blank=True, unique=True,
         help_text="ID in the system this person was imported from, prefixed: 'jcf:123' or 'dbj:ckxyz…'.",
@@ -122,3 +127,81 @@ class CareRecord(Model):
 
     class Meta:
         db_table = "care_record"
+
+
+class ProfileField(models.TextChoices):
+    """What a person may ask to change about themselves. Email (needs a code
+    to the new address) and the photo come separately."""
+
+    NAME = "NAME", "Name"
+    GENDER = "GENDER", "Gender"
+    DATE_OF_BIRTH = "DATE_OF_BIRTH", "Date of birth"
+    PROFESSION = "PROFESSION", "Profession"
+    RESIDENCE = "RESIDENCE", "Where they live"
+    HOMETOWN = "HOMETOWN", "Hometown"
+    COUNTRY = "COUNTRY", "Country"
+    PHONE = "PHONE", "Phone"
+    CENTRE = "CENTRE", "Centre"
+
+
+class ProfileChangeStatus(models.TextChoices):
+    PENDING = "PENDING", "Waiting for the office"
+    APPROVED = "APPROVED", "Approved"
+    DECLINED = "DECLINED", "Declined"
+    WITHDRAWN = "WITHDRAWN", "Withdrawn"
+
+
+class ProfileRequestStatus(models.TextChoices):
+    PENDING = "PENDING", "Waiting for the office"
+    APPROVED = "APPROVED", "Approved"
+    PARTLY_APPROVED = "PARTLY_APPROVED", "Partly approved"
+    DECLINED = "DECLINED", "Declined"
+    WITHDRAWN = "WITHDRAWN", "Withdrawn"
+
+
+class ProfileChangeRequest(Model):
+    """A person asks the office to change their own record. The office
+    decides each field (apps/people/changes.py)."""
+
+    Status = ProfileRequestStatus
+
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="profile_change_requests")
+    note = models.TextField(blank=True, help_text="From the person, for the office.")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    reviewed_by = models.ForeignKey("identity.Account", on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "profile_change_request"
+        ordering = ["-created_at"]
+        constraints = [one_of("status", ProfileRequestStatus, table="profile_change_request")]
+        indexes = [models.Index(fields=["status", "created_at"], name="profile_change_request_queue")]
+
+
+class ProfileChange(Model):
+    """One field of a request: the value then, the value asked for, and the
+    office's decision. A field waits in one request at a time."""
+
+    Field = ProfileField
+    Status = ProfileChangeStatus
+
+    request = models.ForeignKey(ProfileChangeRequest, on_delete=models.CASCADE, related_name="changes")
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="+")
+    field = models.CharField(max_length=16, choices=Field.choices)
+    before = models.CharField(max_length=255, blank=True)
+    after = models.CharField(max_length=255, blank=True, help_text="Empty clears it (a centre: no centre).")
+    before_label = models.CharField(max_length=255, blank=True, help_text="A centre's name.")
+    after_label = models.CharField(max_length=255, blank=True, help_text="A centre's name.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    reason = models.TextField(blank=True, help_text="Why it was declined; the person sees it.")
+
+    class Meta:
+        db_table = "profile_change"
+        ordering = ["created_at"]
+        constraints = [
+            one_of("field", ProfileField, table="profile_change"),
+            one_of("status", ProfileChangeStatus, table="profile_change"),
+            models.UniqueConstraint(fields=["person", "field"], condition=Q(status="PENDING"),
+                                    name="profile_change_one_pending"),
+        ]

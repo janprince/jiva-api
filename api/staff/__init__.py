@@ -17,6 +17,7 @@ from .messaging import router as messaging_router
 from .office import router as office_router
 from .payments import router as payments_router
 from .people import router as people_router
+from .profile_changes import router as profile_changes_router
 from .publishing import router as publishing_router
 from .team import router as team_router
 from .video import router as video_router
@@ -33,6 +34,7 @@ router.add_router("", consultations_router)
 router.add_router("", inbox_router)
 router.add_router("", service_router)
 router.add_router("", access_requests_router)
+router.add_router("", profile_changes_router)
 router.add_router("", overview_router)
 router.add_router("", uploads_router)
 router.add_router("", insights_router)

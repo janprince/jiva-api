@@ -605,6 +605,73 @@ curl -X POST "$API/v1/me/memberships/foundation" \
 }
 ```
 
+### My profile and asking for changes
+
+`GET /v1/me/profile` is what the profile screens show: name, gender
+(`FEMALE`, `MALE` or empty), date of birth (`YYYY-MM-DD` or empty), the
+sign-in email, the primary phone (E.164), profession, residence, hometown,
+country (two letters), the primary `centre` (`{id, slug, name}` or null),
+`is_member` / `is_student` / `student_level`, `on_record_since`, a five-minute
+`photo_url` (null without a photo), `photos_enabled`, the three privacy
+switches, and `pending_fields`: fields with a change waiting for the office.
+
+The privacy switches change at once:
+
+```bash
+curl -X PATCH "$API/v1/me/preferences" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"show_name_on_testimonies": true}'
+```
+
+`200 OK` with the profile. The switches are `leader_may_contact`,
+`show_name_in_groups` and `show_name_on_testimonies`; send only the ones that
+change.
+
+Everything else is a request the office approves, field by field:
+
+```bash
+curl -X POST "$API/v1/me/changes" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"changes": {"NAME": "Ama Serwaa Mensah", "PHONE": "024 123 4567",
+                   "CENTRE": "019b4e2a-6c1d-7a43-9f0e-2d5b8c7a1e31"},
+       "note": "Moved to Kumasi"}'
+```
+
+`201 Created`
+
+```json
+{
+  "id": "019b5f10-…",
+  "status": "PENDING",
+  "note": "Moved to Kumasi",
+  "created_at": "2026-12-27T09:12:00Z",
+  "reviewed_at": null,
+  "changes": [
+    {"field": "NAME", "before": "Ama Mensah", "after": "Ama Serwaa Mensah",
+     "before_label": "", "after_label": "", "status": "PENDING", "reason": ""},
+    {"field": "PHONE", "before": "", "after": "+233241234567",
+     "before_label": "", "after_label": "", "status": "PENDING", "reason": ""},
+    {"field": "CENTRE", "before": "019b…", "after": "019b4e2a-…",
+     "before_label": "Accra", "after_label": "Kumasi", "status": "PENDING", "reason": ""}
+  ]
+}
+```
+
+- Fields: `NAME`, `GENDER`, `DATE_OF_BIRTH`, `PROFESSION`, `RESIDENCE`,
+  `HOMETOWN`, `COUNTRY`, `PHONE`, `CENTRE` (a centre's id; empty for "no
+  centre yet"). Fields equal to the record are dropped; if none are left the
+  answer is `422`.
+- A field already waiting answers `422` naming it (`{"field": "profession"}`);
+  other fields can go in a new request.
+- The request's `status` is `PENDING`, `APPROVED`, `PARTLY_APPROVED`,
+  `DECLINED` or `WITHDRAWN`; each change's is `PENDING`, `APPROVED`,
+  `DECLINED` (with a `reason` to show) or `WITHDRAWN`.
+- `GET /v1/me/changes` lists the requests, newest first.
+  `POST /v1/me/changes/{id}/withdraw` withdraws what still waits (`409` when
+  nothing does).
+- The email (a code to the new address) and the photo are not changed here
+  yet.
+
 ## 3. Inner Space courses
 
 Course outlines and preview lessons are open to everyone. The rest needs a
