@@ -94,6 +94,7 @@ def centres(src, ctx: Run, images: Images) -> None:
             leader_name=clean.text(c.get("leader_name"))[:255], leader_title=clean.text(c.get("leader_title"))[:255],
             leader_image=images(c.get("leader_avatar"), clean.text(c.get("leader_name"))),
             description=clean.text(c.get("description")), contact_email=clean.email(c.get("contact_email")) or "",
+            contact_phone=clean.text(c.get("contact_phone"))[:20],
             latitude=c.get("latitude"), longitude=c.get("longitude"), is_active=c.get("is_active", True),
             legacy_id=f"jcf:{c['id']}",
         )

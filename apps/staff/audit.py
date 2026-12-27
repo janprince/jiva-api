@@ -5,6 +5,8 @@ import json
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 
+from apps.core.ratelimit import client_ip
+
 from .models import AuditLog
 
 # Never copied into the audit log: timestamps (noise) and secrets.
@@ -17,12 +19,6 @@ def snapshot(obj: models.Model | None) -> dict | None:
         return None
     values = {f.attname: f.value_from_object(obj) for f in obj._meta.concrete_fields if f.name not in SKIP}
     return json.loads(json.dumps(values, cls=DjangoJSONEncoder))
-
-
-def client_ip(request) -> str | None:
-    # REMOTE_ADDR is the load balancer's address in production; read the
-    # forwarded address only from a proxy we trust once the host is chosen.
-    return request.META.get("REMOTE_ADDR") or None
 
 
 def record(request, action: str, target: models.Model, *, before: dict | None = None,

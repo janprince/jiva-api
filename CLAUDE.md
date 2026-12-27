@@ -46,6 +46,9 @@ decision changes.
   Add a model there rather than writing CRUD by hand; only drafts delete.
 - **Model `ValidationError` becomes 422** `{"detail": [{field, message}]}`
   (handler in `api/v1.py`), so raise it rather than returning error bodies.
+- **Browsers on other sites reach only public endpoints** (`CORS_URLS_REGEX`
+  leaves out staff, auth and me). Read a visitor's address with
+  `core.ratelimit.client_ip`, never from a header directly.
 - **Money moves only through `apps/payments/services.py`.** Prices come from
   `price`, never from the client. Every confirmation (return trip, webhook,
   office) ends in `services.confirm`, which locks the order, checks provider,

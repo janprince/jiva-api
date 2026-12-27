@@ -67,9 +67,14 @@ def test_lifetime_members_are_not_charged_again(paystack, person):
 
 
 def test_gift_amounts_have_limits(paystack):
-    for amount in (None, 999, 100_000_01):
-        with pytest.raises(CheckoutRefused, match="Give between"):
-            services.create_order(purpose="DONATION", currency="GHS", amount_minor=amount)
+    # Each website keeps its own limits: GHS 1 to 50,000 for the Foundation,
+    # GHS 10 to 100,000 for offerings to Dr. Jan.
+    for purpose, amounts in {"DONATION": (None, 99, 50_000_01), "OFFERING": (None, 9_99, 100_000_01)}.items():
+        for amount in amounts:
+            with pytest.raises(CheckoutRefused, match="Give between"):
+                services.create_order(purpose=purpose, currency="GHS", amount_minor=amount)
+    for purpose, amount in (("DONATION", 1_00), ("DONATION", 50_000_00), ("OFFERING", 100_000_00)):
+        assert services.create_order(purpose=purpose, currency="GHS", amount_minor=amount).amount_minor == amount
     order = services.create_order(purpose="OFFERING", currency="GHS", amount_minor=5_000,
                                   donor=services.Donor(name="Kofi", email="kofi@example.com"))
     assert (order.recipient, order.email, order.donation_detail.donor_name) == ("DR_JAN", "kofi@example.com", "Kofi")

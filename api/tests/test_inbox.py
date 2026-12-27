@@ -140,3 +140,27 @@ def test_volunteer_opportunities_are_edited_by_the_website_team(client, staff):
     r = client.post(f"{URL}/volunteer-opportunities", {"title": "Media desk", "description": "Film gatherings", "skills": ["video"]}, **JSON, **h(media))
     assert r.status_code == 201, r.content
     assert client.get("/v1/volunteer-opportunities").json()[0]["skills"] == ["video"]
+
+
+@pytest.mark.parametrize("path, kind, extra", [
+    ("/v1/centre-requests", "JOIN_CENTRE", {"centre": "kumasi"}),
+    ("/v1/volunteer-applications", "VOLUNTEER", {}),
+])
+def test_a_phone_is_optional(client, staff, centres, arkesel, mailoutbox, django_capture_on_commit_callbacks,
+                             path, kind, extra):
+    """The website marks phone (and a volunteer's availability) optional."""
+    body = {"name": "Adwoa Darko", "email": "adwoa@example.com", "phone": " ", **extra}
+    assert client.post(path, body, **JSON).status_code == 201
+    bad = client.post(path, {**body, "phone": "12"}, **JSON)
+    assert bad.status_code == 422 and bad.json()["detail"][0]["field"] == "phone"
+    req = Request.objects.get()
+    assert (req.kind, req.phone) == (kind, "")
+    with django_capture_on_commit_callbacks(execute=True):
+        r = client.post(f"{URL}/inbox/{req.id}/accept", **h(staff("ADMINISTRATOR")))
+    assert r.status_code == 200, r.content
+    if kind == "JOIN_CENTRE":
+        person = Person.objects.get(display_name="Adwoa Darko")
+        assert foundation_member(person)
+        assert [p.kind for p in person.contact_points.all()] == ["EMAIL"]
+        assert "emailed" in r.json()["note"] and mailoutbox[-1].to == ["adwoa@example.com"]
+    assert arkesel.sent == []

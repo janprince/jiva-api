@@ -135,8 +135,8 @@ def is_allowed_return_url(url: str) -> bool:
 # --- Orders ----------------------------------------------------------------------------
 
 
-def _check_gift_amount(amount_minor: int | None, currency: str) -> int:
-    low, high = settings.GIFT_LIMITS_MINOR.get(currency, (None, None))
+def _check_gift_amount(purpose: str, amount_minor: int | None, currency: str) -> int:
+    low, high = settings.GIFT_LIMITS_MINOR[purpose].get(currency, (None, None))
     if low is None:
         raise CheckoutRefused(f"Gifts in {currency} are not accepted")
     if amount_minor is None or not low <= amount_minor <= high:
@@ -205,9 +205,9 @@ def create_order(
             order.campaign = Campaign.objects.filter(slug=campaign_slug, status=Campaign.Status.ACTIVE).first()
             if order.campaign is None:
                 raise CheckoutRefused("This campaign is not taking donations")
-        order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.FOUNDATION
+        order.amount_minor, order.recipient = _check_gift_amount(purpose, amount_minor, currency), Recipient.FOUNDATION
     elif purpose == Purpose.OFFERING:
-        order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.DR_JAN
+        order.amount_minor, order.recipient = _check_gift_amount(purpose, amount_minor, currency), Recipient.DR_JAN
     else:
         raise CheckoutRefused(f"{purpose} payments are not offered online")
 

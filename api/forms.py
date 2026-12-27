@@ -26,11 +26,13 @@ router = Router(tags=["forms"])
 
 
 def limited(request, scope: str, limit: int = 10, period: int = 3600) -> None:
-    if not ratelimit.allow(scope, ratelimit.client_ip(request), limit=limit, period=period):
+    if not ratelimit.allow(scope, ratelimit.client_ip(request) or "unknown", limit=limit, period=period):
         raise HttpError(429, "Too many requests from here. Please try again later.")
 
 
-def phone_or_422(value: str, field: str = "phone") -> str:
+def phone_or_422(value: str, field: str = "phone", required: bool = True) -> str:
+    if not value.strip() and not required:
+        return ""
     try:
         return normalize_phone(value)
     except ValidationError:
@@ -133,8 +135,8 @@ def send_message(request, body: MessageIn):
 class VolunteerIn(Schema):
     name: str = Field(..., min_length=2, max_length=255)
     email: str = Field(..., max_length=254)
-    phone: str = Field(..., max_length=40)
-    availability: str = Field(..., min_length=1, max_length=255)
+    phone: str = Field("", max_length=40)
+    availability: str = Field("", max_length=255)
     skills: str = Field("", max_length=2000)
     centre_preference: str = Field("", max_length=255)
     opportunity_id: UUID | None = None
@@ -153,8 +155,8 @@ def apply_to_volunteer(request, body: VolunteerIn):
             raise ValidationError({"opportunity_id": ["This opportunity is not open."]})
         details |= {"opportunity_id": str(opportunity.id), "opportunity": opportunity.title}
     req = _new_request(request, RequestKind.VOLUNTEER, name=" ".join(body.name.split()),
-                       email=_email_or_422(body.email), phone=phone_or_422(body.phone), message=body.message.strip(),
-                       details=details)
+                       email=_email_or_422(body.email), phone=phone_or_422(body.phone, required=False),
+                       message=body.message.strip(), details=details)
     return Status(201, SentOut(id=str(req.id), status=req.status))
 
 
@@ -162,20 +164,21 @@ class JoinCentreIn(Schema):
     centre: str = Field(..., description="The centre's slug.")
     name: str = Field(..., min_length=2, max_length=255)
     email: str = Field(..., max_length=254)
-    phone: str = Field(..., max_length=40)
+    phone: str = Field("", max_length=40)
     message: str = Field("", max_length=5000)
 
 
 @router.post("/centre-requests", response={201: SentOut}, auth=optional_bearer_auth, summary="Ask to join a centre")
 def ask_to_join_centre(request, body: JoinCentreIn):
     """The centre's team accepts it; the person is then welcomed by SMS (Ghana
-    numbers) or email with the centre's group links."""
+    numbers) or, with another number or none, by email with the centre's group links."""
     limited(request, "centre-request")
     centre = Centre.objects.filter(slug=body.centre, is_active=True).first()
     if centre is None:
         raise ValidationError({"centre": ["Choose one of our centres."]})
     req = _new_request(request, RequestKind.JOIN_CENTRE, centre=centre, name=" ".join(body.name.split()),
-                       email=_email_or_422(body.email), phone=phone_or_422(body.phone), message=body.message.strip())
+                       email=_email_or_422(body.email), phone=phone_or_422(body.phone, required=False),
+                       message=body.message.strip())
     return Status(201, SentOut(id=str(req.id), status=req.status))
 
 
@@ -204,7 +207,7 @@ def register_for_foundation(request, body: JoinFoundationIn):
     if waiting:
         return Status(200, SentOut(id=str(waiting.id), status=waiting.status))
     req = _new_request(request, RequestKind.JOIN_FOUNDATION, name=" ".join(body.name.split()), email=email,
-                       phone=phone_or_422(body.phone) if body.phone.strip() else "",
+                       phone=phone_or_422(body.phone, required=False),
                        details={"country": body.country.strip(), "region": body.region.strip()})
     return Status(201, SentOut(id=str(req.id), status=req.status))
 

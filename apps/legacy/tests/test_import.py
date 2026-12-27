@@ -41,7 +41,7 @@ def jcf_tables():
         "centres_centre": [dict(id=1, name="Accra", slug="accra", address="Osu", country="Ghana", description="",
                                 leader_name="Kofi", leader_title="Centre Director", leader_avatar="centres/leaders/kofi.jpg",
                                 image="centres/accra.jpg", location="Accra", whatsapp_link="https://chat.whatsapp.com/x",
-                                contact_email="accra@example.org", latitude=None, longitude=None,
+                                contact_email="accra@example.org", contact_phone="+233200000001", latitude=None, longitude=None,
                                 is_active=True, created_at=T0)],
         "members_contact": [
             contact(10, " Kwame  Mensah ", "+233244000001", centre_id=1, father_name="Yaw", email="kwame@example.com"),
@@ -225,7 +225,8 @@ def test_contacts_become_people_with_contacts_care_membership_and_centre():
     m = Membership.objects.get(person=kwame)
     assert (m.program.code, m.status, m.source, m.started_at) == ("FOUNDATION", "ACTIVE", "IMPORT", T0)
     assert MembershipEvent.objects.get(membership=m).type == "IMPORTED"
-    assert CentreAffiliation.objects.get(person=kwame).centre.slug == "accra"
+    centre = CentreAffiliation.objects.get(person=kwame).centre
+    assert (centre.slug, centre.contact_phone) == ("accra", "+233200000001")
     assert kwame.created_at == T0
 
 

@@ -104,6 +104,16 @@ locked items (`locked: true`) without their body or video ids.
 | `PUT /v1/events/{slug}/rsvp` | required | `{"status": "GOING"}`; `409` when full or cancelled |
 | `GET /v1/campaigns`, `GET /v1/campaigns/{slug}` | optional | Active campaigns; closed ones open by link; `raised_minor`, `gift_count` |
 
+## Websites in the browser
+
+jancosmicfoundation.org sends its forms and donations to `/v1` straight from
+the visitor's browser. List its addresses in `CORS_ALLOWED_ORIGINS`: browsers
+on those sites may then `GET` and `POST` everything public, without cookies,
+and never `/v1/staff`, `/v1/auth` or `/v1/me`. Behind a proxy, set
+`TRUSTED_CLIENT_IP_HEADER` as well (Railway: `X-Real-IP`). Without it every
+visitor shares the proxy's address, so one busy visitor uses up the rate limit
+for all, and the audit log shows the proxy.
+
 ## Payments (`/v1/payments`)
 
 Paystack takes cedis (cards, Mobile Money), Stripe takes dollars. Amounts are
@@ -111,7 +121,8 @@ whole pesewas or cents (`amount_minor`). To take a payment:
 
 1. `POST /v1/payments/checkout` with `purpose` (`MEMBERSHIP` with `program`,
    `DONATION` with an optional `campaign` slug, or `OFFERING`), `currency`,
-   `amount_minor` (gifts only; membership prices come from the price list) and
+   `amount_minor` (gifts only, within `GIFT_LIMITS_MINOR` in the settings;
+   membership prices come from the price list) and
    a `return_url` on one of our sites or the app (`PAYMENT_RETURN_ORIGINS`).
 2. Open `checkout_url` (or, for Paystack, use `paystack.access_code` with its
    popup or mobile SDK).

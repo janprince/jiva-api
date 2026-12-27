@@ -1659,7 +1659,7 @@ curl -X GET "$API/v1/payments/me/orders" \
 
 ### Give to a campaign (guest)
 
-Sign-in optional. Leave out `campaign` for general giving, or use `purpose: "OFFERING"`. `amount_minor` is required for gifts: GH₵0.10 to GH₵100,000, or $0.01 to $10,000. A guest gives an `email` for the receipt; `donor` is optional (`name`, `email`, `phone`, `is_anonymous`, `message`).
+Sign-in optional. Leave out `campaign` for general giving, or use `purpose: "OFFERING"`. `amount_minor` is required for gifts: GH₵1 to GH₵50,000 for donations, GH₵10 to GH₵100,000 for offerings, or $1 to $10,000. A guest gives an `email` for the receipt; `donor` is optional (`name`, `email`, `phone`, `is_anonymous`, `message`).
 
 ```bash
 curl -X POST "$API/v1/payments/checkout" \
