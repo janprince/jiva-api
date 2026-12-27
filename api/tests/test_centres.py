@@ -41,6 +41,8 @@ def test_next_start_is_today_until_it_has_begun():
     sunday_9am = sunday_7am.replace(hour=9)
     assert next_start(7, time(8, 0), sunday_9am) == datetime(2027, 1, 10, 8, 0, tzinfo=timezone.utc)
     assert next_start(1, time(8, 0), sunday_9am) == datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+    # An hour-long sitting that began at 8:30 is still on at 9:00.
+    assert next_start(7, time(8, 30), sunday_9am, 60) == datetime(2027, 1, 3, 8, 30, tzinfo=timezone.utc)
 
 
 def test_nearest_first_when_the_reader_shares_where_they_are(client):

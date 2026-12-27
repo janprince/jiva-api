@@ -31,7 +31,7 @@ class ServiceTimeOut(Schema):
     weekday: int = Field(description="1 Monday … 7 Sunday.")
     time: str = Field(description="HH:MM, the centre's local time.")
     duration_minutes: int
-    next_starts_at: datetime
+    next_starts_at: datetime = Field(description="This sitting's start while it is on, else the next one.")
 
 
 class CentreOut(Schema):
@@ -77,22 +77,23 @@ def _distance_km(c: Centre, lat: float | None, lng: float | None) -> float | Non
     return round(6371 * 2 * math.asin(math.sqrt(a)), 1)
 
 
-def next_start(weekday: int, at: time, now: datetime) -> datetime:
-    """The next time this weekly sitting starts (now included while it is on)."""
+def next_start(weekday: int, at: time, now: datetime, minutes: int = 0) -> datetime:
+    """When this weekly sitting next starts; while one is on (it started
+    less than `minutes` ago), that one's start."""
     today = now.date()
     for ahead in range(8):
         day = today + timedelta(days=ahead)
         if day.isoweekday() != weekday:
             continue
         start = datetime.combine(day, at, tzinfo=now.tzinfo)
-        if start >= now:
+        if start + timedelta(minutes=minutes) > now:
             return start
     return datetime.combine(today + timedelta(days=7), at, tzinfo=now.tzinfo)
 
 
 def _times(c: Centre, now: datetime) -> list[ServiceTimeOut]:
     return [ServiceTimeOut(title=s.title, weekday=s.weekday, time=s.starts_at.strftime("%H:%M"),
-                           duration_minutes=s.duration_minutes, next_starts_at=next_start(s.weekday, s.starts_at, now))
+                           duration_minutes=s.duration_minutes, next_starts_at=next_start(s.weekday, s.starts_at, now, s.duration_minutes))
             for s in c.active_times]
 
 
