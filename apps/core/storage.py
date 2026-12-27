@@ -8,8 +8,9 @@ through the API.
 - The public bucket holds website and app images; staff upload through a
   signed link and the image is then served from R2_PUBLIC_URL.
 
-Tests replace `request` (the one network call, for deleting) and never need
-real credentials; signing itself is pure.
+Tests replace `request` and `exchange` (the only network calls: deleting, and
+moving the old portal's files) and never need real credentials; signing itself
+is pure.
 """
 
 import datetime as dt
@@ -124,3 +125,30 @@ def delete(key: str) -> None:
     status = request("DELETE", _url("DELETE", key, 60))
     if status not in (200, 204, 404):
         raise StorageError(f"File storage refused to delete the file ({status}).")
+
+
+def exchange(method: str, url: str, body: bytes | None = None, timeout: float = 60) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=body, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec: our own signed R2 URL
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, b""
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise StorageError(f"Could not reach file storage: {exc}") from exc
+
+
+def copy_to_private(key: str) -> int:
+    """Copy one file from the public bucket to the private one under the same
+    key, read it back to be sure, and return its size. The original stays.
+    Only for the old portal's few files (`copy_person_files`)."""
+    status, body = exchange("GET", _url("GET", key, 300, public=True))
+    if status != 200:
+        raise StorageError(f"The original could not be read ({status}).")
+    status, _ = exchange("PUT", _url("PUT", key, 300), body)
+    if status not in (200, 201):
+        raise StorageError(f"The private bucket refused the copy ({status}).")
+    status, copy = exchange("GET", _url("GET", key, 300))
+    if status != 200 or copy != body:
+        raise StorageError("The copy does not match the original.")
+    return len(body)

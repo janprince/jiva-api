@@ -31,7 +31,7 @@ T0 = datetime(2025, 3, 1, 9, 0, tzinfo=UTC)
 def contact(id, name, phone, **extra):
     row = dict(id=id, full_name=name, gender="Male ", date_of_birth=None, day_of_birth="", email="", profession="",
                religion="N/A", residence="", hometown="", country=" America", father_name="", mother_name="",
-               referral="", is_member=True, is_student=False, centre_id=None, phone=phone, telephone="",
+               referral="", is_member=True, is_active=True, is_student=False, centre_id=None, phone=phone, telephone="",
                created_at=T0)
     return row | extra
 
@@ -228,6 +228,20 @@ def test_contacts_become_people_with_contacts_care_membership_and_centre():
     centre = CentreAffiliation.objects.get(person=kwame).centre
     assert (centre.slug, centre.contact_phone) == ("accra", "+233200000001")
     assert kwame.created_at == T0
+
+
+def test_inactive_contacts_get_no_membership_but_keep_their_records():
+    tables = jcf_tables()
+    tables["members_contact"].append(contact(13, "Yaa Asantewaa", "+233244000013", is_active=False))
+    tables["members_inquiry"] = [*tables.get("members_inquiry", []),
+                                 dict(id=913, contact_id=13, subject="Guidance", remark="", guidance="", created_at=T0)]
+    run = Run(source="JCF")
+    jcf.run(FakeSource(tables), run, media_url="https://files.example.org")
+    yaa = person("jcf:13")
+    assert not Membership.objects.filter(person=yaa).exists()
+    assert yaa.contact_points.count() == 1 and yaa.inquiries.count() == 1
+    assert run.counts["skipped: Foundation memberships of inactive contacts"] == 1
+    assert Membership.objects.filter(person=person("jcf:10")).exists()
 
 
 def test_unreadable_values_are_kept_for_staff_not_lost():

@@ -35,6 +35,7 @@ uv run python manage.py runserver
 | Export the OpenAPI spec (for client generation) | `uv run python manage.py export_openapi_schema --api api.v1.api --output openapi.json` |
 | Production checks | `DJANGO_DEBUG=false uv run python manage.py check --deploy` |
 | Send queued bulk SMS (run beside the web process in production) | `uv run python manage.py sms_worker --loop` |
+| Ask Paystack and Stripe about payments still waiting (every 10 minutes in production) | `uv run python manage.py check_payments` |
 
 ## Signing in
 
@@ -239,6 +240,9 @@ uv run python manage.py import_legacy --dry-run --report /somewhere/private/repo
 - The console shows counts only. Issues for staff (repaired or unreadable
   phones, possible duplicates, roles to check) name people, so they go only to
   the `--report` CSV: keep it out of the repository.
-- Staff files keep their old keys (`data-files/…`); copy those objects into the
-  private bucket under the same keys before cutover.
+- Contacts the old portal marked inactive (its former "clients") arrive with
+  their records but no Foundation membership; the summary counts them.
+- Staff files keep their old keys (`data-files/…`). After the import, run
+  `manage.py copy_person_files` to copy them from the public bucket to the
+  private one; then delete the originals, which anyone with the link can open.
 - What is imported, and what is not: design doc section 6.

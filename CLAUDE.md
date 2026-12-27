@@ -55,6 +55,9 @@ decision changes.
   amount and currency, records the `transaction` (unique per provider and
   provider ref) and gives the membership, all in one database transaction.
   A mismatch gives nothing and is kept on the `webhook_event` for staff.
+- **Paystack's webhook belongs to drbaffourjan.com until it moves here**, so
+  `check_payments` (every 10 minutes) confirms payments whose payer never came
+  back. Keep it running.
 - **Provider calls go through `apps/payments/providers/`** (`start_checkout`,
   `fetch`, `parse_webhook`); tests replace their `request` function with the
   fakes in `apps/payments/tests/fakes.py`, so no test reaches a provider.

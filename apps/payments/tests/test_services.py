@@ -4,6 +4,7 @@ that the same payment is never counted twice."""
 from datetime import timedelta
 
 import pytest
+from django.core.management import call_command
 from django.db import IntegrityError
 from django.utils import timezone
 
@@ -290,3 +291,50 @@ def test_each_donor_is_counted_once(staff_account):
         campaign=water, person=person)
     give(ama), give(ama), give(kofi), give(), give()  # two gifts with no donor on record count separately
     assert services.campaign_totals([water])[water.id] == (5_000, 5, 4)
+
+
+# --- Payments whose donor never came back -------------------------------------------------
+
+
+def donation(minutes_ago: int, amount_minor: int = 5_000) -> Order:
+    order = services.create_order(purpose="DONATION", currency="GHS", amount_minor=amount_minor, email="a@example.com")
+    Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(minutes=minutes_ago))
+    return order
+
+
+def status(order) -> str:
+    order.refresh_from_db()
+    return order.status
+
+
+def test_waiting_payments_are_checked_and_one_problem_never_stops_the_rest(paystack):
+    wrong, paid, failed, open_ = donation(50), donation(40), donation(30), donation(20)
+    paystack.paid(wrong, amount=1)
+    paystack.paid(paid)
+    paystack.paid(failed, status="failed")
+    counts = services.check_waiting()
+    assert counts == {"asked": 4, "paid": 1, "ended": 1, "not answered": 0, "need staff": 1}
+    assert [status(o) for o in (wrong, paid, failed, open_)] == ["PENDING", "PAID", "FAILED", "PENDING"]
+    assert services.check_waiting()["paid"] == 0 and Transaction.objects.count() == 1  # never twice
+
+
+def test_new_and_old_payments_are_left_alone(paystack):
+    new, old = donation(1), donation(4 * 24 * 60)
+    paystack.paid(new)
+    paystack.paid(old)
+    assert services.check_waiting()["asked"] == 0
+    assert (status(new), status(old)) == ("PENDING", "PENDING")
+
+
+def test_a_provider_that_is_down_leaves_payments_waiting(paystack):
+    order = donation(10)
+    paystack.down = True
+    assert services.check_waiting()["not answered"] == 1
+    assert status(order) == "PENDING"
+
+
+def test_the_command_prints_counts_only(paystack, capsys):
+    paystack.paid(donation(10))
+    call_command("check_payments")
+    out = capsys.readouterr().out
+    assert "1 paid" in out and "a@example.com" not in out

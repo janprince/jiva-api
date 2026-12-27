@@ -389,6 +389,38 @@ def refresh_order(order: Order, *, must_answer: bool = False) -> Order:
     return _settle(order, payment)
 
 
+def check_waiting(*, after_minutes: int = 5, days: int = 3) -> dict[str, int]:
+    """Ask about every online order still waiting (`check_payments`), for
+    people who paid and never came back. One that goes wrong never stops the
+    rest; it stays waiting, where staff see it."""
+    now = timezone.now()
+    waiting = Order.objects.filter(
+        status=Status.PENDING, provider__in=ONLINE_PROVIDERS,
+        created_at__gt=now - timedelta(days=days), created_at__lt=now - timedelta(minutes=after_minutes),
+    ).order_by("created_at")
+    counts = {"asked": 0, "paid": 0, "ended": 0, "not answered": 0, "need staff": 0}
+    for order in list(waiting):
+        counts["asked"] += 1
+        try:
+            order = refresh_order(order, must_answer=True)
+        except PaymentUnavailable:
+            counts["not answered"] += 1
+            continue
+        except PaymentMismatch as e:
+            logger.error("Checking waiting payments: %s", e)
+            counts["need staff"] += 1
+            continue
+        except Exception:
+            logger.exception("Checking waiting payments: %s", order.reference)
+            counts["need staff"] += 1
+            continue
+        if order.status == Status.PAID:
+            counts["paid"] += 1
+        elif order.status != Status.PENDING:
+            counts["ended"] += 1
+    return counts
+
+
 def handle_webhook(provider: str, body: bytes, headers) -> WebhookEvent:
     """Store a provider notification once and act on it. Raises BadSignature
     for anything not signed by the provider."""
