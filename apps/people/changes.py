@@ -9,6 +9,8 @@ decision register). Nothing they send is written until the office approves.
 - The office decides each field: approve, or decline with a reason the
   person sees. Approved fields are written together, in one transaction.
 - The person can withdraw what is still waiting.
+- A country may be sent as its English name or its two-letter code; it is
+  kept as the code.
 - A centre change makes that centre their primary one; an empty centre
   means "no centre yet" and clears the primary.
 """
@@ -23,6 +25,7 @@ from .models import (
     ContactPoint, Gender, Person, ProfileChange, ProfileChangeRequest, ProfileChangeStatus, ProfileField,
     ProfileRequestStatus,
 )
+from .countries import country_code, country_name
 from .normalize import normalize_phone
 
 Field = ProfileField
@@ -68,6 +71,15 @@ def _centre_name(value: str) -> str:
     return Centre.objects.filter(id=value).values_list("name", flat=True).first() or "" if value else ""
 
 
+def _label(field: str, value: str) -> str:
+    """How a centre id or a country code reads."""
+    if field == Field.CENTRE:
+        return _centre_name(value)
+    if field == Field.COUNTRY:
+        return country_name(value)
+    return ""
+
+
 def _clean(field: str, raw) -> str:
     """The value as it would be stored, or ValidationError naming the field."""
     from apps.community.models import Centre
@@ -89,9 +101,11 @@ def _clean(field: str, raw) -> str:
             if born > timezone.localdate():
                 raise ValidationError({key: ["The date of birth is in the future."]})
     elif field == Field.COUNTRY:
-        value = value.upper()
-        if value and (len(value) != 2 or not value.isalpha()):
-            raise ValidationError({key: ["Choose a country."]})
+        if value:
+            code = country_code(value)
+            if code is None:
+                raise ValidationError({key: ["We do not know that country. Write its name in English."]})
+            value = code
     elif field == Field.PHONE:
         if not value:
             raise ValidationError({key: ["Write a phone number."]})
@@ -142,8 +156,7 @@ def submit(person: Person, changes: dict[str, object], note: str = "") -> Profil
             ProfileChange.objects.bulk_create([
                 ProfileChange(
                     request=req, person=person, field=field, before=now[field], after=value,
-                    before_label=_centre_name(now[field]) if field == Field.CENTRE else "",
-                    after_label=_centre_name(value) if field == Field.CENTRE else "",
+                    before_label=_label(field, now[field]), after_label=_label(field, value),
                 )
                 for field, value in wanted.items()
             ])

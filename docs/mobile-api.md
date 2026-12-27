@@ -610,7 +610,7 @@ curl -X POST "$API/v1/me/memberships/foundation" \
 `GET /v1/me/profile` is what the profile screens show: name, gender
 (`FEMALE`, `MALE` or empty), date of birth (`YYYY-MM-DD` or empty), the
 sign-in email, the primary phone (E.164), profession, residence, hometown,
-country (two letters), the primary `centre` (`{id, slug, name}` or null),
+country (two letters, and `country_name` in English), the primary `centre` (`{id, slug, name}` or null),
 `is_member` / `is_student` / `student_level`, `on_record_since`, a five-minute
 `photo_url` (null without a photo), `photos_enabled`, the three privacy
 switches, and `pending_fields`: fields with a change waiting for the office.
@@ -659,7 +659,10 @@ curl -X POST "$API/v1/me/changes" \
 
 - Fields: `NAME`, `GENDER`, `DATE_OF_BIRTH`, `PROFESSION`, `RESIDENCE`,
   `HOMETOWN`, `COUNTRY`, `PHONE`, `CENTRE` (a centre's id; empty for "no
-  centre yet"). Fields equal to the record are dropped; if none are left the
+  centre yet"). `COUNTRY` takes an English name or a two-letter code and is
+  kept as the code; its changes carry the names in `before_label` /
+  `after_label`, as `CENTRE` changes carry centre names. Fields equal to the
+  record are dropped; if none are left the
   answer is `422`.
 - A field already waiting answers `422` naming it (`{"field": "profession"}`);
   other fields can go in a new request.

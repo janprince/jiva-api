@@ -12,6 +12,7 @@ from apps.core import storage
 from apps.memberships import services as memberships
 from apps.memberships.models import Membership, Program
 from apps.people import changes
+from apps.people.countries import country_name
 from apps.people.models import ContactPoint, Person, ProfileChangeRequest
 
 router = Router(tags=["me"])
@@ -122,6 +123,7 @@ class ProfileOut(Schema):
     residence: str
     hometown: str
     country: str = Field(description="ISO 3166-1 alpha-2, or empty.")
+    country_name: str = Field(description="The country in English; a change may send this or the code.")
     centre: CentreRefOut | None = Field(description="Their primary centre.")
     is_member: bool = Field(description="A current Foundation membership.")
     is_student: bool = Field(description="A current Inner Space membership.")
@@ -146,6 +148,7 @@ def _profile(person: Person) -> ProfileOut:
         id=person.id, name=values[changes.Field.NAME], gender=person.gender,
         date_of_birth=values[changes.Field.DATE_OF_BIRTH], email=email or "", phone=values[changes.Field.PHONE],
         profession=person.profession, residence=person.residence, hometown=person.hometown, country=person.country,
+        country_name=country_name(person.country),
         centre=CentreRefOut(id=centre.id, slug=centre.slug, name=centre.name) if centre else None,
         is_member=memberships.current_membership(person, Program.FOUNDATION) is not None,
         is_student=student is not None, student_level=(student.level or None) if student else None,
@@ -182,8 +185,8 @@ class ChangeOut(Schema):
     field: str
     before: str
     after: str
-    before_label: str = Field(description="A centre's name.")
-    after_label: str = Field(description="A centre's name.")
+    before_label: str = Field(description="A centre or country name.")
+    after_label: str = Field(description="A centre or country name.")
     status: str = Field(description="PENDING, APPROVED, DECLINED or WITHDRAWN.")
     reason: str = Field(description="Why the office declined it.")
 

@@ -48,12 +48,13 @@ def test_a_change_waits_for_the_office_then_is_written(client, ama, centres, sta
     in_centre(person, centres[0])
     r = client.post(f"{ME}/changes", {"changes": {
         "NAME": "Ama  Serwaa Mensah", "PHONE": "024 123 4567", "CENTRE": str(centres[1].id),
-        "PROFESSION": "Nurse", "COUNTRY": "gh", "HOMETOWN": "",  # unchanged: dropped
+        "PROFESSION": "Nurse", "COUNTRY": " ghana ", "HOMETOWN": "",  # unchanged: dropped
     }, "note": "Moved to Kumasi"}, **JSON, **auth)
     assert r.status_code == 201, r.content
     sent = {c["field"]: c for c in r.json()["changes"]}
     assert set(sent) == {"NAME", "PHONE", "CENTRE", "PROFESSION", "COUNTRY"}
-    assert sent["PHONE"]["after"] == "+233241234567"
+    assert sent["PHONE"]["after"] == "+233241234567" and sent["COUNTRY"]["after"] == "GH"
+    assert (sent["COUNTRY"]["before_label"], sent["COUNTRY"]["after_label"]) == ("", "Ghana")
     assert (sent["CENTRE"]["before_label"], sent["CENTRE"]["after_label"]) == ("Accra", "Kumasi")
     person.refresh_from_db()
     assert person.profession == ""  # nothing written yet
@@ -102,6 +103,8 @@ def test_a_change_waits_for_the_office_then_is_written(client, ama, centres, sta
 def test_withdrawing_and_refusals(client, ama):
     person, auth = ama
     assert client.post(f"{ME}/changes", {"changes": {"NAME": "Ama Mensah"}}, **JSON, **auth).status_code == 422
+    for wrong in ({"DATE_OF_BIRTH": "2999-01-01"}, {"GENDER": "OTHER"}, {"COUNTRY": "Narnia"}, {"PHONE": "12"}):
+        assert client.post(f"{ME}/changes", {"changes": wrong}, **JSON, **auth).status_code == 422, wrong
     bad = client.post(f"{ME}/changes", {"changes": {"DATE_OF_BIRTH": "2999-01-01", "GENDER": "OTHER"}},
                       **JSON, **auth)
     assert bad.status_code == 422
@@ -130,3 +133,9 @@ def test_the_office_is_warned_when_the_record_changed_since(client, ama, staff):
     type(person).objects.filter(pk=person.pk).update(profession="Teacher")  # the office edited it meanwhile
     row = client.get(f"{STAFF}/profile-changes", **h(staff("SECRETARY"))).json()["items"][0]
     assert row["changes"][0]["record_changed"] is True
+
+
+def test_country_names_and_codes():
+    from apps.people.countries import country_code, country_name
+    assert [country_code(x) for x in ("Ghana", "gh", "UK", "Côte d’Ivoire", "Narnia")] == ["GH", "GH", "GB", "CI", None]
+    assert (country_name("NG"), country_name("CI", "fr"), country_name("")) == ("Nigeria", "Côte d'Ivoire", "")
