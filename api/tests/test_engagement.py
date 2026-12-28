@@ -306,7 +306,8 @@ def test_save_anything_and_list_it_newest_first(client, ama):
     assert client.get(f"/v1/events/{event.id}/mine", **auth).json() == {"saved": True, "reminder": False}
     assert client.delete("/v1/saved/event/retreat", **auth).json()["saved"] is False
     assert client.put("/v1/saved/event/nope", **auth).status_code == 404
-    assert client.put("/v1/saved/track/1", **auth).status_code == 422
+    assert client.put("/v1/saved/replay/1", **auth).status_code == 422
+    assert client.put("/v1/saved/track/nope", **auth).status_code == 404
 
     course.status = "ARCHIVED"
     course.save()
