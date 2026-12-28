@@ -126,12 +126,14 @@ def editable(
     any_staff_reads: dict | None = None,
     add_perms: tuple[Perm, ...] = (),
     extra: Attached | None = None,
+    where: dict | None = None,
 ) -> None:
     """Register list, get, create, edit and delete for `model` at `path`.
     `filters` maps query parameter names to model lookups. With
     `any_staff_reads`, every staff role may list and open those it matches;
     `perms` still guard the rest and changes. `add_perms` may also create, but not change or delete. `extra`
-    is edited together with the record, and comes back with one record but not in lists."""
+    is edited together with the record, and comes back with one record but not in lists. `where` limits every
+    endpoint to the records it matches (e.g. leaves people's own records out)."""
     In, Patch, Out = _schemas(model)
     Detail = Out
     if extra:
@@ -146,7 +148,7 @@ def editable(
     Filters = create_model(f"Staff{model.__name__}Filters", __base__=Schema, **filter_fields)
 
     def queryset():
-        return model.objects.select_related(*select).order_by(*ordering)
+        return model.objects.filter(**(where or {})).select_related(*select).order_by(*ordering)
 
     def get(object_id):
         return get_object_or_404(queryset(), id=object_id)

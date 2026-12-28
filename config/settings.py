@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "apps.media",
     "apps.learning",
     "apps.content",
+    "apps.music",
     "apps.payments",
     "apps.legacy",
     "apps.messaging",
@@ -310,6 +311,8 @@ INSPIRATION_URL = env("INSPIRATION_URL", default="https://www.jancosmicfoundatio
 # The website page a shared live stream links to; its slug is appended (never the
 # stream itself). Which website shows streams is open (JCFMobile docs/OPEN_DECISIONS.md D-424).
 LIVE_URL = env("LIVE_URL", default="https://www.jancosmicfoundation.org/live/")
+# A track's page on the website, for sharing (MUSIC_URL/<slug>).
+MUSIC_URL = env("MUSIC_URL", default="https://www.jancosmicfoundation.org/music/")
 # Who is told when someone sends a message from each website's contact form.
 INBOX_NOTIFY = {
     "FOUNDATION": env("INBOX_NOTIFY_FOUNDATION", default=""),

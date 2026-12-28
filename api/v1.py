@@ -23,6 +23,8 @@ from .engagement import (
 from .learning import router as learning_router
 from .live import live_router, questions_router, sessions_router
 from .me import router as me_router
+from .music import router as music_router
+from .progress import router as progress_router
 from .payments import router as payments_router
 from .practice import journey_router, router as practice_router
 from .security import bearer_auth
@@ -30,6 +32,7 @@ from .shop import router as shop_router
 from .staff import router as staff_router
 from .support import router as support_router
 from .staff.base import PasswordChangeRequired
+from .wallpapers import media_kit_router, router as wallpapers_router
 
 api = NinjaAPI(
     title="JIVA API",
@@ -45,6 +48,7 @@ def health(request):
 
 
 api.add_router("/auth", auth_router)
+api.add_router("/me/learning", progress_router)
 api.add_router("/me", me_router, auth=bearer_auth)
 api.add_router("/me", account_router, auth=bearer_auth)
 api.add_router("/app", app_router)
@@ -61,6 +65,9 @@ api.add_router("/centres", centres_router)
 api.add_router("/live", live_router)
 api.add_router("/sessions", sessions_router)
 api.add_router("/questions", questions_router)
+api.add_router("/music", music_router)
+api.add_router("/wallpapers", wallpapers_router)
+api.add_router("/media-kit", media_kit_router)
 api.add_router("/payments", payments_router)
 api.add_router("/giving", giving_router)
 api.add_router("/shop", shop_router)

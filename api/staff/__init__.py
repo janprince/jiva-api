@@ -25,6 +25,7 @@ from .people import router as people_router
 from .practice_activity import router as practice_activity_router
 from .profile_changes import router as profile_changes_router
 from .publishing import router as publishing_router
+from . import library  # noqa: F401  (registers music, wallpapers and the media kit on publishing)
 from .team import router as team_router
 from .video import router as video_router
 
