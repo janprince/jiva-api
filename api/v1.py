@@ -16,6 +16,10 @@ from .content import campaigns_router, events_router, inspirations_router
 from .forms import router as forms_router
 from .giving import router as giving_router
 from .content import router as content_router
+from .engagement import (
+    announcements_router, devices_router, event_extras_router, notifications_router, reminders_router, saved_router,
+    search_router,
+)
 from .learning import router as learning_router
 from .live import live_router, questions_router, sessions_router
 from .me import router as me_router
@@ -50,6 +54,7 @@ api.add_router("/practice", practice_router)
 api.add_router("/journey", journey_router)
 api.add_router("/content", content_router)
 api.add_router("/events", events_router)
+api.add_router("/events", event_extras_router)
 api.add_router("/campaigns", campaigns_router)
 api.add_router("/inspirations", inspirations_router)
 api.add_router("/centres", centres_router)
@@ -59,6 +64,12 @@ api.add_router("/questions", questions_router)
 api.add_router("/payments", payments_router)
 api.add_router("/giving", giving_router)
 api.add_router("/shop", shop_router)
+api.add_router("/announcements", announcements_router)
+api.add_router("/notifications", notifications_router)
+api.add_router("/devices", devices_router)
+api.add_router("/saved", saved_router)
+api.add_router("/reminders", reminders_router)
+api.add_router("/search", search_router)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)
 api.add_router("", app_public_router, auth=None)

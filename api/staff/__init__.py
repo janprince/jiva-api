@@ -10,6 +10,7 @@ from .overview import router as overview_router
 from .consultations import router as consultations_router
 from .editors import router as editors_router
 from .giving import router as giving_router
+from .engagement import router as engagement_router
 from .inbox import router as inbox_router
 from .live import router as live_router
 from .insights import router as insights_router
@@ -50,3 +51,4 @@ router.add_router("", live_router)
 router.add_router("", support_router)
 router.add_router("", giving_router)
 router.add_router("", shop_router)
+router.add_router("", engagement_router)

@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     "apps.certificates",
     "apps.giving",
     "apps.shop",
+    "apps.engagement",
 ]
 
 MIDDLEWARE = [

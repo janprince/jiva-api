@@ -42,9 +42,10 @@ API=http://localhost:8000
 9. [Practice and the journey](#9-practice-and-the-journey)
 10. [Live streams and online sessions](#10-live-streams-and-online-sessions)
 11. [Giving](#11-giving)
-12. [App start-up, help and legal](#12-app-start-up-help-and-legal)
-13. [The shop (JCF Organic)](#13-the-shop-jcf-organic)
-14. [Not built yet](#14-not-built-yet)
+12. [Engagement: announcements, inbox, saved, search](#12-engagement-announcements-inbox-saved-search)
+13. [App start-up, help and legal](#13-app-start-up-help-and-legal)
+14. [The shop (JCF Organic)](#14-the-shop-jcf-organic)
+15. [Not built yet](#15-not-built-yet)
 
 ## 1. Signing up and signing in
 
@@ -2186,6 +2187,21 @@ curl -X POST "$API/v1/giving/gifts" \
 
 ```bash
 curl -X POST "$API/v1/giving/gifts/JIVA-3F9A1C2B7D4E5F60/verify"
+## 12. Engagement: announcements, inbox, saved, search
+
+Announcements are content items of type `ANNOUNCEMENT` (the same ones `GET /v1/content/announcements` lists for
+the home and the websites), with the app's extras: a centre that narrows who sees them, a pin, and read dots.
+Ids are UUIDs. Lists page by `offset` and `limit`; `next_offset` is null at the end.
+
+### Announcements
+
+Sign-in optional (a guest sees those for everyone, with no unread dots). `?audience=` is the app's chip:
+`everyone`, `members`, `students` or `centre` (anything else lists them all); `?pinned=true` only those pinned now.
+Pinned now first, then newest first. Someone sees an announcement when they may open it (its visibility and
+program) and, when it names a centre, only if they currently belong to that centre.
+
+```bash
+curl "$API/v1/announcements?audience=members&limit=20" -H "Authorization: Bearer $TOKEN"
 ```
 
 `200 OK`
@@ -2218,6 +2234,120 @@ curl -X POST "$API/v1/giving/gifts/JIVA-3F9A1C2B7D4E5F60/verify"
       "...": "...",
       "replay": {"duration_sec": 3600, "chapters_count": 4, "position_sec": 610, "completed": false}
     }
+  "items": [
+    {
+      "id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e",
+      "channel": "FOUNDATION",
+      "slug": "retreat-dates",
+      "title": "Retreat dates",
+      "summary": "The retreat moves to March.",
+      "body": "The retreat moves to **March**…",
+      "audience": "members",
+      "visibility": "SIGNED_IN",
+      "program": null,
+      "centre": {"id": "019b…", "slug": "accra", "name": "Accra Centre"},
+      "image": "https://images.example.org/…",
+      "link_url": null,
+      "link_label": null,
+      "pinned": true,
+      "pinned_until": "2027-02-01T00:00:00Z",
+      "is_read": false,
+      "published_at": "2027-01-04T09:00:00Z"
+    }
+  ],
+  "count": 1,
+  "next_offset": null
+}
+```
+
+`audience` is `public`, `members` or `students` (Inner Space). `summary` is the authored one, else the start of
+the text. `GET /v1/announcements/{id}` answers one (404 for anything the reader may not see).
+`POST /v1/announcements/{id}/read` clears one dot (`204`); `POST /v1/announcements/read-all` clears every dot the
+reader can see now and answers `{"marked": 3}`. Both need sign-in.
+
+### The inbox
+
+Sign-in required. Newest first; `?unread=true` only unread ones.
+
+```bash
+curl "$API/v1/notifications?limit=20" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "019b…",
+      "title": "Retreat dates",
+      "body": "The retreat moves to March.",
+      "data": {"type": "announcement", "id": "019b5a10-…", "route": "/announcements/019b5a10-…"},
+      "is_read": false,
+      "created_at": "2027-01-04T09:00:00Z"
+    }
+  ],
+  "count": 1,
+  "next_offset": null
+}
+```
+
+`data.type` is one of `announcement` (`id`), `event_reminder` (`event_id`) or `message` (no screen of its own;
+open the notification's own page). Build the destination from the type and ids; don't follow `route` blindly.
+
+| Call | What it does |
+|---|---|
+| `GET /v1/notifications/unread-count` | `{"unread_count": 2}` for the bell. |
+| `GET /v1/notifications/{id}` | One of mine (404 otherwise). |
+| `POST /v1/notifications/{id}/read` | `{"updated": 1}` (0 when it was already read). |
+| `POST /v1/notifications/read-all` | `{"marked": 2, "ids": […]}`: keep the ids for Undo. |
+| `POST /v1/notifications/mark-unread` `{"ids": […]}` | The Undo. Only my own; at most 500. |
+| `DELETE /v1/notifications/{id}` | `204`. |
+
+### What I want pushed
+
+Sign-in required. `GET /v1/notifications/preferences`; `PATCH` changes only the fields sent and answers all of
+them. Topics decide pushes; the inbox keeps everything.
+
+```json
+{"announcements": true, "replies": true, "reminders": true, "daily_inspiration": false, "giving": false,
+ "sms_bookings": true, "email": false, "quiet_hours_enabled": true, "quiet_start": "22:00", "quiet_end": "06:00"}
+```
+
+### Register the phone for pushes
+
+Sign-in optional: a guest's phone gets announcements for everyone; signed in, the phone gets that person's pushes
+too. The token goes in the body, never in a URL. `registration_key` is the app's own random id for the install:
+a new token from the same install replaces the old one.
+
+```bash
+curl -X POST "$API/v1/devices" -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"token": "<fcm token>", "platform": "android", "registration_key": "8f1c…", "locale": "en-GH",
+       "timezone": "Africa/Accra", "permission_status": "granted"}'
+```
+
+`200 {"registered": true}`. `platform` is `IOS` or `ANDROID`, any case (422 otherwise). On sign-out:
+`POST /v1/devices/unregister {"registration_key": "8f1c…"}` → `204`.
+
+Pushes are not sent from development or production until Firebase is set up; the inbox works regardless.
+
+### Saved things
+
+Sign-in required. Save a teaching (content item, by id), an inspiration, event, course or practice (by id or
+slug). `PUT` saves, `DELETE` unsaves; both answer `{"kind": "event", "id": "…", "saved": true}` and are safe to
+repeat. 404 for something not shown; 422 for another kind.
+
+```bash
+curl -X PUT "$API/v1/saved/event/new-year-retreat" -H "Authorization: Bearer $TOKEN"
+curl "$API/v1/saved?kind=event" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "counts": {"teaching": 3, "inspiration": 1, "event": 1, "course": 0, "practice": 0},
+  "total": 5,
+  "items": [
+    {"kind": "event", "id": "019b…", "saved_at": "2027-01-04T09:00:00Z", "title": "New Year retreat",
+     "image": null, "duration_sec": 7200, "item": null, "inspiration": null,
+     "event": {"…": "as in GET /v1/events"}, "course": null, "practice": null}
   ]
 }
 ```
@@ -2421,7 +2551,7 @@ this from the portal; every change is audited.
 | `POST /v1/staff/questions/<id>/decide` `{"action": "APPROVE" \| "HIDE" \| "ANSWERING_NOW" \| "ANSWERED", "hidden_reason", "hidden_note", "merged_into_id", "answer_text", "answer_at_sec"}` | Review, pin the one being answered, mark answered (with its time in the recording, which makes it a chapter). |
 | `GET /v1/staff/events/<id>/attendance`, `PUT .../attendance/<person id>` `{"attended": true}` | The host's attendance list (`null` clears a mark). |
 
-## 12. App start-up, help and legal
+## 13. App start-up, help and legal
 
 ### Start-up check
 
@@ -2545,7 +2675,7 @@ curl -X POST "$API/v1/giving/monthly" \
 }
 ```
 
-## 13. The shop (JCF Organic)
+## 14. The shop (JCF Organic)
 
 Anyone may browse and buy. Prices and stock are the server's: the app keeps the cart on the phone, `POST /v1/shop/quote` prices it, and `POST /v1/shop/orders` prices it again and holds the stock for 30 minutes. Send `expected_total_minor` (the total the person saw): a different total answers `409` `price_changed` with the new quote. Fresh produce is pickup only. Statuses and kinds are upper case (`DELIVERY`, `PICKUP`, `PAID`, `READY_FOR_PICKUP` …).
 
@@ -2606,7 +2736,53 @@ curl -X POST "$API/v1/shop/orders/SHOP-1A2B3C4D5E/pay" \
 
 `200 OK`: `{"reference": "JIVA-…", "checkout_url": "https://checkout.paystack.com/…", "callback_url": "jiva://payments/return", "amount_minor": 7500, "currency": "GHS", "access_code": "…", "expires_at": "…"}`. Then `POST /v1/shop/orders/SHOP-1A2B3C4D5E/verify` until `state` is not `PENDING`; the receipt number is the payment's reference.
 
-## 14. Not built yet
+Newest first; things taken down are left out. Exactly one of `item` (a feed card, never the body), `inspiration`,
+`event`, `course` (`slug`, `title`, `subtitle`, `program`, `cover_image`, `locked`) or `practice` (`slug`, `title`,
+`summary`, `duration_sec`, `locked`) is set, by `kind`. `counts` counts every kind whatever `?kind=` asks for.
+
+### Remind me before an event
+
+Sign-in required. `PUT /v1/events/{id or slug}/reminder` asks for a push about 30 minutes before it starts
+(409 for a cancelled event); `DELETE` takes it back. Both answer `{"saved": false, "reminder": true}`, as does
+`GET /v1/events/{id or slug}/mine` (have I saved it, asked to be reminded). `GET /v1/reminders` lists my upcoming
+reminded events: `[{"event_id": "…", "starts_at": "…", "title": "…"}]`. Reminders arrive in the inbox as
+`event_reminder`.
+
+### Search
+
+Sign-in optional. `GET /v1/search?q=stillness` (two characters or more) searches teachings and courses, practices,
+upcoming events, centres and announcements, up to ten of each. `&kind=` narrows to `teachings`, `practices`,
+`events`, `centres` or `announcements`; a `kind` with no `q` lists that kind (up to 30).
+
+```json
+{
+  "query": "stillness",
+  "total": 2,
+  "results": [
+    {"kind": "video", "id": "019b…", "slug": "on-stillness", "channel": "MASTER", "title": "On stillness",
+     "subtitle": "", "description": "A short talk.", "thumbnail": "https://…", "duration_sec": 900,
+     "date": "2026-11-02", "audience": "public", "locked": false},
+    {"kind": "course", "id": "019b…", "slug": "foundations", "channel": null, "title": "Foundations",
+     "subtitle": "", "description": "…", "thumbnail": null, "duration_sec": null, "date": null,
+     "audience": "students", "locked": true}
+  ]
+}
+```
+
+`kind` is `video`, `audio`, `written`, `course`, `practice`, `event` (with `date` its start), `centre` or
+`announcement`. Locked things are listed with their summary only. `GET /v1/search/popular` answers the five most
+searched words of the last 60 days: `{"results": ["peace", "stillness"]}`.
+
+### For staff
+
+Write the announcement as a content item (`/v1/staff/content-items`, type `ANNOUNCEMENT`; its visibility and
+program are the audience). Its centre and pin are `/v1/staff/announcement-settings` (`content_item_id`,
+`centre_id`, `pinned`, `pinned_until`). `POST /v1/staff/announcements/{id}/send` sends it once (content.manage):
+into the inbox of everyone it is for and to their phones, or, for everyone with no centre, to every phone without
+inbox entries; 409 when it is not published or was already sent (clear `sent_at` in its settings to send again).
+`GET /v1/staff/people/{id}/devices` lists a person's phones (people.view), without tokens.
+
+## 15. Not built yet
 
 | What | Notes |
 |---|---|
@@ -2615,6 +2791,9 @@ curl -X POST "$API/v1/shop/orders/SHOP-1A2B3C4D5E/pay" \
 | Push notifications, device registration | Planned. |
 | Journey extras | "Notify me when a level opens", practice-day and reflection requirements, level completion records and level certificates are not built. |
 | My activity: practice sessions, volunteering hours | Join the activity list when practice and volunteering move to JIVA. |
+| Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
+| Sending pushes to phones | Devices register and the inbox works; pushes are sent once Firebase is set up. |
+| Account deletion | Planned (needed for the app stores). |
 | Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
 | Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |
