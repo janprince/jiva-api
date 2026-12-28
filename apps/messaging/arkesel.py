@@ -16,7 +16,8 @@ def request(url: str, *, api_key: str, body: dict, timeout: float) -> dict:
     """POST JSON to Arkesel and return its JSON answer."""
     data = json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method="POST", headers={
-        "api-key": api_key, "Content-Type": "application/json", "Accept": "application/json"})
+        "api-key": api_key, "Content-Type": "application/json", "Accept": "application/json",
+        "User-Agent": "jiva-api/1.0"})  # Arkesel's firewall answers 403 to Python's own name
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec: fixed https URL from settings
             return json.loads(resp.read() or b"{}")
