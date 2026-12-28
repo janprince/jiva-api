@@ -15,6 +15,7 @@ from .content import router as content_router
 from .learning import router as learning_router
 from .me import router as me_router
 from .payments import router as payments_router
+from .practice import journey_router, router as practice_router
 from .security import bearer_auth
 from .staff import router as staff_router
 from .staff.base import PasswordChangeRequired
@@ -35,6 +36,8 @@ def health(request):
 api.add_router("/auth", auth_router)
 api.add_router("/me", me_router, auth=bearer_auth)
 api.add_router("/learning", learning_router)
+api.add_router("/practice", practice_router)
+api.add_router("/journey", journey_router)
 api.add_router("/content", content_router)
 api.add_router("/events", events_router)
 api.add_router("/campaigns", campaigns_router)

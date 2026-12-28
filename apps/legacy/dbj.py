@@ -309,6 +309,8 @@ def _lessons(src, ctx: Run, course: Course, module_ids: list, modules: dict, med
 
 
 def practices(src, ctx: Run) -> None:
+    # The website's practices were taught in Inner Space lessons: for its students only.
+    inner_space = Program.objects.get(code=Program.INNER_SPACE)
     for p in src.table("Practice"):
         if ctx.target_id("Practice", p["id"]):
             continue
@@ -319,6 +321,8 @@ def practices(src, ctx: Run) -> None:
             media_asset=_video(ctx, f"dbj:practice:{p['id']}", p.get("videoProvider"), p.get("videoId"),
                                language="en", duration=p.get("durationSec"), thumbnail=clean.text(p.get("thumbnail")),
                                title=title),
+            minutes=max(1, round((p.get("durationSec") or 600) / 60)),
+            audience=Practice.Audience.PROGRAM_MEMBERS, program=inner_space,
             status=Practice.Status.PUBLISHED if p.get("isPublished") else Practice.Status.DRAFT,
             legacy_id=f"dbj:{p['id']}",
         )
