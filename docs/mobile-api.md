@@ -39,8 +39,9 @@ API=http://localhost:8000
 6. [Campaigns](#6-campaigns)
 7. [Payments](#7-payments)
 8. [Centres](#8-centres)
-9. [Not built yet](#9-not-built-yet)
-- [Practice and the journey](#practice-and-the-journey)
+9. [Practice and the journey](#9-practice-and-the-journey)
+10. [Live streams and online sessions](#10-live-streams-and-online-sessions)
+11. [Not built yet](#11-not-built-yet)
 
 ## 1. Signing up and signing in
 
@@ -1837,7 +1838,7 @@ curl -X PUT "$API/v1/centres/accra/follow" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-## Practice and the journey
+## 9. Practice and the journey
 
 The practice library is open to guests; tracking and the journey are the
 signed-in person's own. Days are calendar days in the server's time zone
@@ -1963,7 +1964,255 @@ program, min_level, cover, position) are edited at `/v1/staff/practices`;
 `GET /v1/staff/people/{id}/practice` shows a person's practice totals
 (`memberships.manage`), never moods or notes.
 
-## 9. Not built yet
+## 10. Live streams and online sessions
+
+A live stream and an online session are both an online (or hybrid) event
+from [Events](#5-events): the same id and slug open it under `/v1/live`,
+`/v1/sessions` and `/v1/events`. The office sets each one up in the staff
+portal: whether it streams in the app ("JCF Live") or opens an outside
+meeting (Zoom, Meet, ...), who may join (`PUBLIC`, `SIGNED_IN` or the members
+of a program), the host, chat and questions.
+
+- **Nothing playable leaks.** Lists never carry a stream address, a replay
+  file or a meeting link. `GET /v1/live/<id>` gives `stream.playback_url`
+  only to someone who may watch, from 15 minutes before the start until the
+  end, and `replay_detail.url` once the replay is ready. The meeting link,
+  id and passcode come only from `POST /v1/sessions/<id>/join`.
+- **No sockets.** Poll the chat (every 5 seconds) and the questions (every
+  10–15 seconds) while the player is open; the cursor contract works the same
+  if a socket replaces polling later.
+- **States** are server-decided; show the `status` the API gives:
+  `SCHEDULED`, `STARTING_SOON` (within the hour), `LIVE`, `UNAVAILABLE` (should
+  be live but has no stream yet), `ENDED`, `REPLAY_PROCESSING`,
+  `REPLAY_AVAILABLE`, `CANCELLED`, `RESCHEDULED`.
+- **Access** comes as `access: {allowed, visibility, program, sign_in_required}`;
+  a stream the viewer may not watch is still listed, with `allowed: false`.
+
+Example responses below follow the API's schemas; ids and times will differ.
+
+### The Live hub
+
+Sign-in optional. What is on now, the next five streams and recent replays.
+`viewer_count` only while live (and when the host shows it); `replay` only on
+replays, with where this person stopped.
+
+```bash
+curl -X GET "$API/v1/live" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "live_now": [],
+  "upcoming": [
+    {
+      "id": "019b6a10-1c2d-7e3f-8a9b-0c1d2e3f4a5b",
+      "slug": "evening-meditation",
+      "title": "Evening Meditation",
+      "status": "STARTING_SOON",
+      "starts_at": "2027-01-08T18:00:00Z",
+      "ends_at": "2027-01-08T19:00:00Z",
+      "cover_image": null,
+      "category": "Meditation",
+      "host_name": "Dr. Baffour Jan",
+      "access": {"allowed": true, "visibility": "PUBLIC", "program": null, "sign_in_required": false},
+      "viewer_count": null,
+      "replay": null
+    }
+  ],
+  "replays": [
+    {
+      "id": "019b5f02-...",
+      "slug": "new-year-talk",
+      "title": "New Year Talk",
+      "status": "REPLAY_AVAILABLE",
+      "...": "...",
+      "replay": {"duration_sec": 3600, "chapters_count": 4, "position_sec": 610, "completed": false}
+    }
+  ]
+}
+```
+
+`GET /v1/live/upcoming?category=Meditation` (the next 50) and
+`GET /v1/live/replays?category=&page=2` (20 a page, `next_page` null at the
+end) answer `{"results": [...], "categories": ["Meditation", ...], "next_page": null}`.
+
+### The player
+
+Sign-in optional. By id or slug. Everything the player needs; `stream` is null
+outside the join window or for someone who may not watch.
+
+```bash
+curl -X GET "$API/v1/live/evening-meditation" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "id": "019b6a10-1c2d-7e3f-8a9b-0c1d2e3f4a5b",
+  "slug": "evening-meditation",
+  "title": "Evening Meditation",
+  "status": "LIVE",
+  "starts_at": "2027-01-08T18:00:00Z",
+  "ends_at": "2027-01-08T19:00:00Z",
+  "cover_image": null,
+  "category": "Meditation",
+  "host_name": "Dr. Baffour Jan",
+  "access": {"allowed": true, "visibility": "PUBLIC", "program": null, "sign_in_required": false},
+  "viewer_count": 42,
+  "replay": null,
+  "summary": "Thirty minutes of guided practice.",
+  "body": "",
+  "language": "en",
+  "location": "",
+  "viewer_count_visible": true,
+  "joined_count": 57,
+  "host": {"name": "Dr. Baffour Jan", "role": "Founder", "portrait": null},
+  "stream": {"playback_url": "https://.../live.m3u8", "playback_type": "HLS", "dvr_enabled": false, "low_latency": false, "captions_url": ""},
+  "replay_detail": null,
+  "chat": {"enabled": true, "visible_to_guests": true, "slow_mode_seconds": 0, "max_message_length": 300, "muted": false},
+  "questions": {"enabled": true, "open": true},
+  "giving": {"enabled": false, "campaign": null},
+  "saved": false,
+  "sharing_allowed": true,
+  "share_url": "https://www.jancosmicfoundation.org/live/evening-meditation",
+  "rescheduled_note": "",
+  "updated_at": "2027-01-08T17:40:00Z"
+}
+```
+
+After the stream, `replay_detail` is `{status, url, duration_sec, thumbnail,
+captions_url, available_until, chapters: [{at_sec, title}], position_sec,
+completed}`; `url` plays directly (a members-only file's link stops working
+after an hour, so read the player again for a new one). `giving` says whether
+the office wants Give on the player; gifts during a stream are not built yet
+(send people to the campaigns).
+
+### Watching, reacting, saving
+
+| Call | What it does |
+|---|---|
+| `POST /v1/live/<id>/viewers` `{"key": "<random per device>"}` | Counts this device as watching; send when playback starts and about every minute. Answers `{"viewer_count": 42}`. Sign-in optional. |
+| `DELETE /v1/live/<id>/viewers?key=...` | Stopped playing. |
+| `POST /v1/live/<id>/reactions` `{"kind": "APPRECIATE" \| "THANKS" \| "INSIGHT"}` | Signed in. `201 {"counts": {"APPRECIATE": 3, "THANKS": 1, "INSIGHT": 0}}`; `429` when faster than one every 3 seconds. |
+| `PUT` / `DELETE /v1/live/<id>/saved` | Signed in. Save or unsave the stream (`204`). |
+| `PUT /v1/live/<id>/replay-progress` `{"position_sec": 610, "completed": false}` | Signed in. Where they stopped in the replay (never past its end). |
+
+### Chat
+
+`GET /v1/live/<id>/chat` (sign-in optional, unless the office closed the chat
+to guests: `401`) gives the latest 50 messages; `?after=<message id>` gives
+the ones since (ids sort in time order). `pinned` is the message pinned by a
+moderator. A message a moderator hid keeps its place with `hidden: true` and
+empty `text`. `author_key` stands for the author within this stream (never
+their id), so the app can hide their messages after blocking them.
+
+```json
+{
+  "enabled": true,
+  "results": [
+    {"id": "019b6a12-...", "display_name": "Ama", "role": "PARTICIPANT", "text": "Hello from Kumasi",
+     "hidden": false, "pinned": false, "mine": false, "author_key": "3f2a9c0d1e4b5a6c",
+     "created_at": "2027-01-08T18:02:11Z"}
+  ],
+  "pinned": null
+}
+```
+
+`POST /v1/live/<id>/chat` `{"text": "..."}` (signed in) answers `201` with the
+message. Tags are removed; the length limit is `chat.max_message_length`.
+`429` `{"code": "slow_mode", "retry_after": 4}` in slow mode (and at most one
+message every 2 seconds); `403` with `code` `muted` or `chat_closed`; `400`
+`duplicate` for the same text twice in a row.
+
+`POST /v1/live/<id>/chat/<message id>/report` reports a message to the
+moderators (`204`, once per person). `POST /v1/live/<id>/chat/<message id>/block`
+hides that message's author from this person's chat in every stream (`204`).
+
+### Online sessions
+
+`GET /v1/sessions` (sign-in optional): upcoming and running sessions soonest
+first, or `?when=past`; `?kind=QA|MEETING|STUDY_CIRCLE`. `platform` names
+where it happens (`jcf_live` in the app, or `zoom`, `meet`, `jitsi`, `teams`,
+`whereby`, `other` from the link's address) without giving the link.
+
+```json
+[
+  {
+    "id": "019b6b20-...",
+    "slug": "questions-with-dr-jan",
+    "title": "Questions with Dr. Jan",
+    "kind": "QA",
+    "starts_at": "2027-01-10T17:00:00Z",
+    "ends_at": "2027-01-10T18:00:00Z",
+    "cover_image": null,
+    "in_app": false,
+    "platform": {"key": "zoom", "label": "Zoom"},
+    "cancelled": false,
+    "ended": false,
+    "questions_enabled": true,
+    "questions_open": true,
+    "question_count": 6,
+    "rsvp": {"status": "INTERESTED", "going_count": 12, "interested_count": 4},
+    "access": {"allowed": true, "visibility": "SIGNED_IN", "program": null, "sign_in_required": false},
+    "join": {"opens_at": "2027-01-10T16:45:00Z", "closes_at": "2027-01-10T18:00:00Z", "allowed": false, "reason": "NOT_OPEN_YET"}
+  }
+]
+```
+
+`GET /v1/sessions/<id or slug>` adds `summary`, `body`, `language`, `host`,
+`questions: {enabled, open, count, answered_count, top}`, `attendance:
+{attended, source, can_confirm, opened_at, feedback}`, `recording: {available,
+kind, locked, duration_sec}`, `live_status` (the stream's status for an in-app
+session) and `rescheduled_note`.
+
+`join.reason` when not allowed: `SIGN_IN`, `NOT_ALLOWED`, `RSVP` (limited
+places: answer `GOING` first), `NOT_OPEN_YET`, `ENDED`, `CANCELLED`, `NO_LINK`.
+
+| Call | What it does |
+|---|---|
+| `PUT /v1/sessions/<id>/rsvp` `{"status": "GOING" \| "INTERESTED" \| "NOT_GOING"}` | Signed in. The event's answer (the same as `PUT /v1/events/<id>/rsvp`); answers the session. `409` when over, cancelled or full. |
+| `DELETE /v1/sessions/<id>/rsvp` | Clears the answer. |
+| `POST /v1/sessions/<id>/join` `{"opening": true}` | `{"in_app": false, "event_id", "url", "platform", "meeting_id", "passcode"}` inside the window; `403` with `code` (a reason above) otherwise. `in_app: true` means open the player. `opening: true` notes that the app handed them over (for attendance). |
+| `PUT /v1/sessions/<id>/attendance` `{"attended": true, "feedback": "HELPFUL" \| "VERY_HELPFUL" \| "HARD_TO_FOLLOW", "opened_at", "returned_at"}` | Signed in. "Did you attend?", until 14 days after the end; the host's list (`source: "HOST"`) wins. In-app sessions record attendance themselves (`source: "STREAM"`). |
+| `GET /v1/sessions/<id>/recording` | `{session, kind, url, duration_sec, answered_count, chapters: [{question_id, at_sec, text, upvoted, mine}]}`. `kind: "REPLAY"` plays in the stream's player; `EXTERNAL` opens `url`. `404` before there is one, `403` for someone who may not watch. |
+
+### Questions
+
+Questions wait for the office's review (`PENDING`) before anyone else sees
+them; then they are `APPROVED` (in the queue, `queue_position` from 1),
+`ANSWERED`, or `HIDDEN` with a `hidden_reason` (`MERGED`, `NOT_REACHED`,
+`OFF_TOPIC`, `OTHER`) and `hidden_note` the asker alone sees. An anonymous
+question shows `author_name: ""` to other members.
+
+| Call | What it does |
+|---|---|
+| `GET /v1/sessions/<id>/questions?sort=TOP \| NEW \| ANSWERED` | `{session_id, open, count, answered_count, answering_now, results}`. The one being answered now is `answering_now`, not in `results`. Your own questions show in any state. |
+| `POST /v1/sessions/<id>/questions` `{"text", "topic": "MEDITATION" \| "DAILY_LIFE" \| "PATH" \| "OTHER" \| "", "is_anonymous"}` | Signed in. `201` with the question. `400` `duplicate`; `409` `closed`; `429` `too_many` with 3 still in review. |
+| `GET /v1/questions/mine`, `GET /v1/questions/upvoted` | Signed in. With `session: {id, title, starts_at, kind}`. |
+| `GET /v1/questions/<id>` | A question someone may see. |
+| `PATCH` / `DELETE /v1/questions/<id>` | Signed in. Edit or withdraw your own while it is `PENDING` (`409 not_pending` after). |
+| `PUT` / `DELETE /v1/questions/<id>/vote` | Signed in. Upvote a question in the queue (not your own), or take it back: `{"upvoted": true, "upvotes": 5}`. |
+
+### The staff side
+
+Staff with `events.manage` (administrators and media operations) run all of
+this from the portal; every change is audited.
+
+| Call | What it does |
+|---|---|
+| `/v1/staff/online-sessions` (list, get, create, edit, delete; `?event_id=`) | An online event's session settings: `kind`, `questions_enabled`, host, `visibility`, meeting id and passcode, the outside recording, `streams_in_app` with `playback_url`, `replay_id` (a video in our own storage), replay status and chapters, chat settings, `giving_enabled` and `campaign_id`. |
+| `GET /v1/staff/chat-reports` | Reported messages still waiting. |
+| `GET /v1/staff/events/<id>/chat?reported=true` | A stream's chat, with who wrote each message. |
+| `POST /v1/staff/chat-messages/<id>/moderate` `{"action": "HIDE" \| "SHOW" \| "PIN" \| "UNPIN" \| "DISMISS_REPORTS"}` | Hiding closes its reports. |
+| `GET`, `POST /v1/staff/events/<id>/mutes` `{"person_id", "until"}`, `DELETE .../mutes/<person id>` | Who may not post in a stream's chat. |
+| `GET /v1/staff/events/<id>/questions?status=` | The queue, with every asker's name. |
+| `POST /v1/staff/questions/<id>/decide` `{"action": "APPROVE" \| "HIDE" \| "ANSWERING_NOW" \| "ANSWERED", "hidden_reason", "hidden_note", "merged_into_id", "answer_text", "answer_at_sec"}` | Review, pin the one being answered, mark answered (with its time in the recording, which makes it a chapter). |
+| `GET /v1/staff/events/<id>/attendance`, `PUT .../attendance/<person id>` `{"attended": true}` | The host's attendance list (`null` clears a mark). |
+
+## 11. Not built yet
 
 | What | Notes |
 |---|---|

@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "apps.messaging",
     "apps.office",
     "apps.service",
+    "apps.live",
 ]
 
 MIDDLEWARE = [
@@ -301,6 +302,9 @@ UNSUBSCRIBE_URL = env("UNSUBSCRIBE_URL", default="https://drbaffourjan.com/unsub
 # The website page a shared inspiration links to; its slug is appended. Which
 # website shows inspirations is still open (JCFMobile docs/OPEN_DECISIONS.md D-342).
 INSPIRATION_URL = env("INSPIRATION_URL", default="https://www.jancosmicfoundation.org/inspirations/")
+# The website page a shared live stream links to; its slug is appended (never the
+# stream itself). Which website shows streams is open (JCFMobile docs/OPEN_DECISIONS.md D-424).
+LIVE_URL = env("LIVE_URL", default="https://www.jancosmicfoundation.org/live/")
 # Who is told when someone sends a message from each website's contact form.
 INBOX_NOTIFY = {
     "FOUNDATION": env("INBOX_NOTIFY_FOUNDATION", default=""),
