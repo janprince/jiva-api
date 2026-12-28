@@ -42,14 +42,16 @@ API=http://localhost:8000
 9. [Practice and the journey](#9-practice-and-the-journey)
 10. [Live streams and online sessions](#10-live-streams-and-online-sessions)
 11. [Giving](#11-giving)
-12. [Community: groups, guidance, testimonies, volunteering](#12-community-groups-guidance-testimonies-volunteering)
-13. [Engagement: announcements, inbox, saved, search](#13-engagement-announcements-inbox-saved-search)
-14. [App start-up, help and legal](#14-app-start-up-help-and-legal)
-15. [The shop (JCF Organic)](#15-the-shop-jcf-organic)
-16. [Not built yet](#16-not-built-yet)
-17. [My learning](#17-my-learning)
-18. [Music & chants](#18-music--chants)
-19. [Wallpapers and the media kit](#19-wallpapers-and-the-media-kit)
+12. [The shop (JCF Organic)](#12-the-shop-jcf-organic)
+13. [Community: groups, guidance, testimonies, volunteering](#13-community-groups-guidance-testimonies-volunteering)
+14. [Engagement: announcements, inbox, saved, search](#14-engagement-announcements-inbox-saved-search)
+15. [App start-up, help and legal](#15-app-start-up-help-and-legal)
+16. [Programmes and registrations](#16-programmes-and-registrations)
+17. [Consultations](#17-consultations)
+18. [My learning](#18-my-learning)
+19. [Music & chants](#19-music--chants)
+20. [Wallpapers and the media kit](#20-wallpapers-and-the-media-kit)
+21. [Not built yet](#21-not-built-yet)
 
 ## 1. Signing up and signing in
 
@@ -2138,6 +2140,220 @@ replays, with where this person stopped.
 
 ```bash
 curl -X GET "$API/v1/live" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "live_now": [],
+  "upcoming": [
+    {
+      "id": "019b6a10-1c2d-7e3f-8a9b-0c1d2e3f4a5b",
+      "slug": "evening-meditation",
+      "title": "Evening Meditation",
+      "status": "STARTING_SOON",
+      "starts_at": "2027-01-08T18:00:00Z",
+      "ends_at": "2027-01-08T19:00:00Z",
+      "cover_image": null,
+      "category": "Meditation",
+      "host_name": "Dr. Baffour Jan",
+      "access": {"allowed": true, "visibility": "PUBLIC", "program": null, "sign_in_required": false},
+      "viewer_count": null,
+      "replay": null
+    }
+  ],
+  "replays": [
+    {
+      "id": "019b5f02-...",
+      "slug": "new-year-talk",
+      "title": "New Year Talk",
+      "status": "REPLAY_AVAILABLE",
+      "...": "...",
+      "replay": {"duration_sec": 3600, "chapters_count": 4, "position_sec": 610, "completed": false}
+    }
+  ]
+}
+```
+
+`GET /v1/live/upcoming?category=Meditation` (the next 50) and
+`GET /v1/live/replays?category=&page=2` (20 a page, `next_page` null at the
+end) answer `{"results": [...], "categories": ["Meditation", ...], "next_page": null}`.
+
+### The player
+
+Sign-in optional. By id or slug. Everything the player needs; `stream` is null
+outside the join window or for someone who may not watch.
+
+```bash
+curl -X GET "$API/v1/live/evening-meditation" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "id": "019b6a10-1c2d-7e3f-8a9b-0c1d2e3f4a5b",
+  "slug": "evening-meditation",
+  "title": "Evening Meditation",
+  "status": "LIVE",
+  "starts_at": "2027-01-08T18:00:00Z",
+  "ends_at": "2027-01-08T19:00:00Z",
+  "cover_image": null,
+  "category": "Meditation",
+  "host_name": "Dr. Baffour Jan",
+  "access": {"allowed": true, "visibility": "PUBLIC", "program": null, "sign_in_required": false},
+  "viewer_count": 42,
+  "replay": null,
+  "summary": "Thirty minutes of guided practice.",
+  "body": "",
+  "language": "en",
+  "location": "",
+  "viewer_count_visible": true,
+  "joined_count": 57,
+  "host": {"name": "Dr. Baffour Jan", "role": "Founder", "portrait": null},
+  "stream": {"playback_url": "https://.../live.m3u8", "playback_type": "HLS", "dvr_enabled": false, "low_latency": false, "captions_url": ""},
+  "replay_detail": null,
+  "chat": {"enabled": true, "visible_to_guests": true, "slow_mode_seconds": 0, "max_message_length": 300, "muted": false},
+  "questions": {"enabled": true, "open": true},
+  "giving": {"enabled": false, "campaign": null},
+  "saved": false,
+  "sharing_allowed": true,
+  "share_url": "https://www.jancosmicfoundation.org/live/evening-meditation",
+  "rescheduled_note": "",
+  "updated_at": "2027-01-08T17:40:00Z"
+}
+```
+
+After the stream, `replay_detail` is `{status, url, duration_sec, thumbnail,
+captions_url, available_until, chapters: [{at_sec, title}], position_sec,
+completed}`; `url` plays directly (a members-only file's link stops working
+after an hour, so read the player again for a new one). `giving` says whether
+the office wants Give on the player; gifts during a stream are not built yet
+(send people to the campaigns).
+
+### Watching, reacting, saving
+
+| Call | What it does |
+|---|---|
+| `POST /v1/live/<id>/viewers` `{"key": "<random per device>"}` | Counts this device as watching; send when playback starts and about every minute. Answers `{"viewer_count": 42}`. Sign-in optional. |
+| `DELETE /v1/live/<id>/viewers?key=...` | Stopped playing. |
+| `POST /v1/live/<id>/reactions` `{"kind": "APPRECIATE" \| "THANKS" \| "INSIGHT"}` | Signed in. `201 {"counts": {"APPRECIATE": 3, "THANKS": 1, "INSIGHT": 0}}`; `429` when faster than one every 3 seconds. |
+| `PUT` / `DELETE /v1/live/<id>/saved` | Signed in. Save or unsave the stream (`204`). |
+| `PUT /v1/live/<id>/replay-progress` `{"position_sec": 610, "completed": false}` | Signed in. Where they stopped in the replay (never past its end). |
+
+### Chat
+
+`GET /v1/live/<id>/chat` (sign-in optional, unless the office closed the chat
+to guests: `401`) gives the latest 50 messages; `?after=<message id>` gives
+the ones since (ids sort in time order). `pinned` is the message pinned by a
+moderator. A message a moderator hid keeps its place with `hidden: true` and
+empty `text`. `author_key` stands for the author within this stream (never
+their id), so the app can hide their messages after blocking them.
+
+```json
+{
+  "enabled": true,
+  "results": [
+    {"id": "019b6a12-...", "display_name": "Ama", "role": "PARTICIPANT", "text": "Hello from Kumasi",
+     "hidden": false, "pinned": false, "mine": false, "author_key": "3f2a9c0d1e4b5a6c",
+     "created_at": "2027-01-08T18:02:11Z"}
+  ],
+  "pinned": null
+}
+```
+
+`POST /v1/live/<id>/chat` `{"text": "..."}` (signed in) answers `201` with the
+message. Tags are removed; the length limit is `chat.max_message_length`.
+`429` `{"code": "slow_mode", "retry_after": 4}` in slow mode (and at most one
+message every 2 seconds); `403` with `code` `muted` or `chat_closed`; `400`
+`duplicate` for the same text twice in a row.
+
+`POST /v1/live/<id>/chat/<message id>/report` reports a message to the
+moderators (`204`, once per person). `POST /v1/live/<id>/chat/<message id>/block`
+hides that message's author from this person's chat in every stream (`204`).
+
+### Online sessions
+
+`GET /v1/sessions` (sign-in optional): upcoming and running sessions soonest
+first, or `?when=past`; `?kind=QA|MEETING|STUDY_CIRCLE`. `platform` names
+where it happens (`jcf_live` in the app, or `zoom`, `meet`, `jitsi`, `teams`,
+`whereby`, `other` from the link's address) without giving the link.
+
+```json
+[
+  {
+    "id": "019b6b20-...",
+    "slug": "questions-with-dr-jan",
+    "title": "Questions with Dr. Jan",
+    "kind": "QA",
+    "starts_at": "2027-01-10T17:00:00Z",
+    "ends_at": "2027-01-10T18:00:00Z",
+    "cover_image": null,
+    "in_app": false,
+    "platform": {"key": "zoom", "label": "Zoom"},
+    "cancelled": false,
+    "ended": false,
+    "questions_enabled": true,
+    "questions_open": true,
+    "question_count": 6,
+    "rsvp": {"status": "INTERESTED", "going_count": 12, "interested_count": 4},
+    "access": {"allowed": true, "visibility": "SIGNED_IN", "program": null, "sign_in_required": false},
+    "join": {"opens_at": "2027-01-10T16:45:00Z", "closes_at": "2027-01-10T18:00:00Z", "allowed": false, "reason": "NOT_OPEN_YET"}
+  }
+]
+```
+
+`GET /v1/sessions/<id or slug>` adds `summary`, `body`, `language`, `host`,
+`questions: {enabled, open, count, answered_count, top}`, `attendance:
+{attended, source, can_confirm, opened_at, feedback}`, `recording: {available,
+kind, locked, duration_sec}`, `live_status` (the stream's status for an in-app
+session) and `rescheduled_note`.
+
+`join.reason` when not allowed: `SIGN_IN`, `NOT_ALLOWED`, `RSVP` (limited
+places: answer `GOING` first), `NOT_OPEN_YET`, `ENDED`, `CANCELLED`, `NO_LINK`.
+
+| Call | What it does |
+|---|---|
+| `PUT /v1/sessions/<id>/rsvp` `{"status": "GOING" \| "INTERESTED" \| "NOT_GOING"}` | Signed in. The event's answer (the same as `PUT /v1/events/<id>/rsvp`); answers the session. `409` when over, cancelled or full. |
+| `DELETE /v1/sessions/<id>/rsvp` | Clears the answer. |
+| `POST /v1/sessions/<id>/join` `{"opening": true}` | `{"in_app": false, "event_id", "url", "platform", "meeting_id", "passcode"}` inside the window; `403` with `code` (a reason above) otherwise. `in_app: true` means open the player. `opening: true` notes that the app handed them over (for attendance). |
+| `PUT /v1/sessions/<id>/attendance` `{"attended": true, "feedback": "HELPFUL" \| "VERY_HELPFUL" \| "HARD_TO_FOLLOW", "opened_at", "returned_at"}` | Signed in. "Did you attend?", until 14 days after the end; the host's list (`source: "HOST"`) wins. In-app sessions record attendance themselves (`source: "STREAM"`). |
+| `GET /v1/sessions/<id>/recording` | `{session, kind, url, duration_sec, answered_count, chapters: [{question_id, at_sec, text, upvoted, mine}]}`. `kind: "REPLAY"` plays in the stream's player; `EXTERNAL` opens `url`. `404` before there is one, `403` for someone who may not watch. |
+
+### Questions
+
+Questions wait for the office's review (`PENDING`) before anyone else sees
+them; then they are `APPROVED` (in the queue, `queue_position` from 1),
+`ANSWERED`, or `HIDDEN` with a `hidden_reason` (`MERGED`, `NOT_REACHED`,
+`OFF_TOPIC`, `OTHER`) and `hidden_note` the asker alone sees. An anonymous
+question shows `author_name: ""` to other members.
+
+| Call | What it does |
+|---|---|
+| `GET /v1/sessions/<id>/questions?sort=TOP \| NEW \| ANSWERED` | `{session_id, open, count, answered_count, answering_now, results}`. The one being answered now is `answering_now`, not in `results`. Your own questions show in any state. |
+| `POST /v1/sessions/<id>/questions` `{"text", "topic": "MEDITATION" \| "DAILY_LIFE" \| "PATH" \| "OTHER" \| "", "is_anonymous"}` | Signed in. `201` with the question. `400` `duplicate`; `409` `closed`; `429` `too_many` with 3 still in review. |
+| `GET /v1/questions/mine`, `GET /v1/questions/upvoted` | Signed in. With `session: {id, title, starts_at, kind}`. |
+| `GET /v1/questions/<id>` | A question someone may see. |
+| `PATCH` / `DELETE /v1/questions/<id>` | Signed in. Edit or withdraw your own while it is `PENDING` (`409 not_pending` after). |
+| `PUT` / `DELETE /v1/questions/<id>/vote` | Signed in. Upvote a question in the queue (not your own), or take it back: `{"upvoted": true, "upvotes": 5}`. |
+
+### The staff side
+
+Staff with `events.manage` (administrators and media operations) run all of
+this from the portal; every change is audited.
+
+| Call | What it does |
+|---|---|
+| `/v1/staff/online-sessions` (list, get, create, edit, delete; `?event_id=`) | An online event's session settings: `kind`, `questions_enabled`, host, `visibility`, meeting id and passcode, the outside recording, `streams_in_app` with `playback_url`, `replay_id` (a video in our own storage), replay status and chapters, chat settings, `giving_enabled` and `campaign_id`. |
+| `GET /v1/staff/chat-reports` | Reported messages still waiting. |
+| `GET /v1/staff/events/<id>/chat?reported=true` | A stream's chat, with who wrote each message. |
+| `POST /v1/staff/chat-messages/<id>/moderate` `{"action": "HIDE" \| "SHOW" \| "PIN" \| "UNPIN" \| "DISMISS_REPORTS"}` | Hiding closes its reports. |
+| `GET`, `POST /v1/staff/events/<id>/mutes` `{"person_id", "until"}`, `DELETE .../mutes/<person id>` | Who may not post in a stream's chat. |
+| `GET /v1/staff/events/<id>/questions?status=` | The queue, with every asker's name. |
+| `POST /v1/staff/questions/<id>/decide` `{"action": "APPROVE" \| "HIDE" \| "ANSWERING_NOW" \| "ANSWERED", "hidden_reason", "hidden_note", "merged_into_id", "answer_text", "answer_at_sec"}` | Review, pin the one being answered, mark answered (with its time in the recording, which makes it a chapter). |
+| `GET /v1/staff/events/<id>/attendance`, `PUT .../attendance/<person id>` `{"attended": true}` | The host's attendance list (`null` clears a mark). |
+
 ## 11. Giving
 
 Giving in the app: causes, one-time gifts, my giving and receipts, and monthly partnerships. A cause is a campaign taking donations (the same ones as `/v1/campaigns`), with the app's extras: a category, featured, the amounts offered and what an amount does, progress notes. A gift is a payment (`purpose: DONATION`): start it here, open `checkout_url` in the in-app browser, and when the page reaches `callback_url` call `…/verify` until `status` is no longer `PENDING`. Paystack's webhook confirms it too, so closing the page early loses nothing. Only the server decides paid.
@@ -2171,7 +2387,174 @@ Monthly gifts after the first are not charged automatically yet (`charged_automa
 curl -X POST "$API/v1/giving/gifts" \
   -H "Content-Type: application/json" \
   -d '{"amount_minor": 20000, "cause_id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "name": "Kofi Asante", "email": "kofi@example.com", "is_anonymous": false, "return_url": "jiva://payments/return"}'
-## 12. Community: groups, guidance, testimonies, volunteering
+```
+
+`201 Created`
+
+```json
+{
+  "reference": "JIVA-3F9A1C2B7D4E5F60",
+  "checkout_url": "https://checkout.paystack.com/jiva-3f9a1c2b7d4e5f60",
+  "callback_url": "jiva://payments/return",
+  "amount_minor": 20000,
+  "currency": "GHS",
+  "access_code": "ac_jiva-3f9a1c2b7d4e5f60",
+  "monthly_id": null
+}
+```
+
+### Check the gift
+
+```bash
+curl -X POST "$API/v1/giving/gifts/JIVA-3F9A1C2B7D4E5F60/verify"
+```
+
+`200 OK`
+
+```json
+{
+  "reference": "JIVA-3F9A1C2B7D4E5F60",
+  "status": "PAID",
+  "amount_minor": 20000,
+  "currency": "GHS",
+  "receipt_number": "JIVA-3F9A1C2B7D4E5F60",
+  "gift_id": "019b5a20-1111-7c41-8a9d-4e6f1b2c3d4e",
+  "channel": "mobile_money",
+  "last4": "",
+  "cause": {"id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "title": "Aburi Retreat House", "has_goal": true, "raised_minor": 9360000, "goal_minor": 15000000, "progress_percent": 62},
+  "donor_name": "Kofi Asante",
+  "is_anonymous": false,
+  "monthly": null,
+  "monthly_started": false
+}
+```
+
+### My giving this year
+
+```bash
+curl -X GET "$API/v1/giving/mine/summary?year=2026" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "year": 2026,
+  "currency": "GHS",
+  "total_minor": 250000,
+  "count": 2,
+  "causes_count": 2,
+  "by_cause": [
+    {"key": "cause-019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "kind": "cause", "label": "Aburi Retreat House", "amount_minor": 200000, "count": 1},
+    {"key": "general", "kind": "general", "label": "Where it is needed most", "amount_minor": 50000, "count": 1}
+  ],
+  "is_final": false,
+  "receipt_numbers": ["JIVA-3F9A1C2B7D4E5F60", "JIVA-0A1B2C3D4E5F6071"],
+  "years": [2026],
+  "recent": [],
+  "monthly": null,
+  "name": "Ama Mensah"
+}
+```
+
+### Start a monthly partnership
+
+```bash
+curl -X POST "$API/v1/giving/monthly" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"plan_id": "019b5a30-2222-7c41-8a9d-4e6f1b2c3d4e", "day_of_month": 3, "return_url": "jiva://payments/return"}'
+```
+
+`201 Created`: the same as a gift, with `monthly_id`. After paying, `POST /v1/giving/monthly/{reference}/verify`:
+
+```json
+{
+  "reference": "JIVA-7C1D2E3F40516273",
+  "status": "PAID",
+  "monthly_started": true,
+  "monthly": {
+    "id": "019b5a31-3333-7c41-8a9d-4e6f1b2c3d4e",
+    "status": "ACTIVE",
+    "amount_minor": 20000,
+    "currency": "GHS",
+    "plan": {"id": "019b5a30-2222-7c41-8a9d-4e6f1b2c3d4e", "name": "Partner"},
+    "cause": null,
+    "day_of_month": 3,
+    "next_charge_date": "2027-01-03",
+    "paused_until": null,
+    "card": {"brand": "visa", "last4": "2290"},
+    "charged_automatically": false,
+    "since": "2026-12-03T09:00:00Z",
+    "gifts_count": 1,
+    "gifts_total_minor": 20000
+  }
+}
+```
+
+## 12. The shop (JCF Organic)
+
+Anyone may browse and buy. Prices and stock are the server's: the app keeps the cart on the phone, `POST /v1/shop/quote` prices it, and `POST /v1/shop/orders` prices it again and holds the stock for 30 minutes. Send `expected_total_minor` (the total the person saw): a different total answers `409` `price_changed` with the new quote. Fresh produce is pickup only. Statuses and kinds are upper case (`DELIVERY`, `PICKUP`, `PAID`, `READY_FOR_PICKUP` …).
+
+A guest's order answers once with `access_key`: keep it on the phone and send it as `X-Shop-Order-Key` for that order, or many as `X-Shop-Order-Keys: REF:key,REF:key` to list them. Signed in, a person sees their own orders (and guest orders made with their email) without keys.
+
+Refusals: `{"detail": "…", "code": "…", "quote": {…}?}`, `409` for `out_of_stock`, `price_changed`, `confirmed`, `expired`, `cancelled`, `too_late`; `422` for `empty_cart`, `bad_lines`, `bad_fulfilment`, `fresh_pickup_only`, `no_delivery_zone`, `no_pickup_point`, `bad_name`, `bad_email`, `bad_phone`, `bad_address`, `bad_gps`, `refused`.
+
+| Endpoint | Sign-in | What |
+|---|---|---|
+| `GET /v1/shop/home` | optional | Categories, popular products, and signed in, `buy_again`. |
+| `GET /v1/shop/categories` | no | Categories that have products (`pickup_only` when all are fresh). |
+| `GET /v1/shop/products?category=&q=&sort=&price=&in_stock=&deliverable=` | no | `sort`: popular, newest, price_asc, price_desc. `price`: under_30, 30_60, over_60. |
+| `GET /v1/shop/products/{slug}` | no | Sizes with price and stock, photos. |
+| `GET /v1/shop/checkout-options` | optional | Delivery zones (fee by region) and pickup centres, the person's own first. |
+| `POST /v1/shop/quote` | no | `{lines: [{variant_id, quantity}], fulfilment, region, pickup_centre_id}`. |
+| `POST /v1/shop/orders` | optional | The quote's body plus `name`, `email`, `phone`, the address (`area`, `address_line`, `landmark`, `ghanapost_gps`) and `expected_total_minor`. Signed in, name and email default to the person's. |
+| `GET /v1/shop/orders` | optional | My orders (paid ones), newest first. |
+| `GET /v1/shop/orders/{reference}` | key or owner | With tracking `steps` (`done`, `now`, `todo`) and, once ready, `pickup_code`. |
+| `POST /v1/shop/orders/{reference}/pay` | key or owner | `{return_url}`: opens checkout for the order's total; the hold restarts. |
+| `POST /v1/shop/orders/{reference}/verify` | key or owner | `state`: `PENDING`, `CONFIRMED`, `FAILED`, `EXPIRED`, `CANCELLED` or `PAID_NOT_CONFIRMED` (paid after the stock had gone: refunded by the shop). |
+| `POST /v1/shop/orders/{reference}/cancel` | key or owner | Before packing only; a paid order is refunded by the shop. |
+
+### Order the cart
+
+```bash
+curl -X POST "$API/v1/shop/orders" \
+  -H "Content-Type: application/json" \
+  -d '{"lines": [{"variant_id": "019b5b00-aaaa-7c41-8a9d-4e6f1b2c3d4e", "quantity": 2}], "fulfilment": "DELIVERY", "region": "Greater Accra", "area": "Osu", "address_line": "12 Oxford Street", "name": "Kofi Asante", "email": "kofi@example.com", "phone": "+233244000000", "expected_total_minor": 7500}'
+```
+
+`201 Created` (shortened)
+
+```json
+{
+  "reference": "SHOP-1A2B3C4D5E",
+  "status": "PENDING_PAYMENT",
+  "fulfilment": "DELIVERY",
+  "items": [{"title": "Wildflower honey", "variant_label": "250 g", "quantity": 2, "unit_price_minor": 2500, "line_total_minor": 5000, "product_slug": "honey", "variant_id": "019b5b00-aaaa-7c41-8a9d-4e6f1b2c3d4e", "tone": "HONEY", "is_fresh": false, "image": "https://images.example.org/h.jpg"}],
+  "subtotal_minor": 5000,
+  "delivery_fee_minor": 2500,
+  "total_minor": 7500,
+  "currency": "GHS",
+  "steps": [{"key": "placed", "state": "done", "at": "2026-12-28T10:00:00Z"}, {"key": "paid", "state": "todo", "at": null}],
+  "can_cancel": true,
+  "expires_at": "2026-12-28T10:30:00Z",
+  "hold_active": true,
+  "access_key": "k3y-only-shown-once"
+}
+```
+
+### Pay and check
+
+```bash
+curl -X POST "$API/v1/shop/orders/SHOP-1A2B3C4D5E/pay" \
+  -H "X-Shop-Order-Key: k3y-only-shown-once" -H "Content-Type: application/json" \
+  -d '{"return_url": "jiva://payments/return"}'
+```
+
+`200 OK`: `{"reference": "JIVA-…", "checkout_url": "https://checkout.paystack.com/…", "callback_url": "jiva://payments/return", "amount_minor": 7500, "currency": "GHS", "access_code": "…", "expires_at": "…"}`. Then `POST /v1/shop/orders/SHOP-1A2B3C4D5E/verify` until `state` is not `PENDING`; the receipt number is the payment's reference.
+
+## 13. Community: groups, guidance, testimonies, volunteering
 
 Sign-in required, except reading published testimonies. Refusals the app
 shows a message for are `422` with a `code`:
@@ -2263,181 +2646,6 @@ curl -X POST "$API/v1/guidance" \
 
 ```json
 {
-  "reference": "JIVA-3F9A1C2B7D4E5F60",
-  "checkout_url": "https://checkout.paystack.com/jiva-3f9a1c2b7d4e5f60",
-  "callback_url": "jiva://payments/return",
-  "amount_minor": 20000,
-  "currency": "GHS",
-  "access_code": "ac_jiva-3f9a1c2b7d4e5f60",
-  "monthly_id": null
-}
-```
-
-### Check the gift
-
-```bash
-curl -X POST "$API/v1/giving/gifts/JIVA-3F9A1C2B7D4E5F60/verify"
-## 13. Engagement: announcements, inbox, saved, search
-
-Announcements are content items of type `ANNOUNCEMENT` (the same ones `GET /v1/content/announcements` lists for
-the home and the websites), with the app's extras: a centre that narrows who sees them, a pin, and read dots.
-Ids are UUIDs. Lists page by `offset` and `limit`; `next_offset` is null at the end.
-
-### Announcements
-
-Sign-in optional (a guest sees those for everyone, with no unread dots). `?audience=` is the app's chip:
-`everyone`, `members`, `students` or `centre` (anything else lists them all); `?pinned=true` only those pinned now.
-Pinned now first, then newest first. Someone sees an announcement when they may open it (its visibility and
-program) and, when it names a centre, only if they currently belong to that centre.
-
-```bash
-curl "$API/v1/announcements?audience=members&limit=20" -H "Authorization: Bearer $TOKEN"
-```
-
-`200 OK`
-
-```json
-{
-  "live_now": [],
-  "upcoming": [
-    {
-      "id": "019b6a10-1c2d-7e3f-8a9b-0c1d2e3f4a5b",
-      "slug": "evening-meditation",
-      "title": "Evening Meditation",
-      "status": "STARTING_SOON",
-      "starts_at": "2027-01-08T18:00:00Z",
-      "ends_at": "2027-01-08T19:00:00Z",
-      "cover_image": null,
-      "category": "Meditation",
-      "host_name": "Dr. Baffour Jan",
-      "access": {"allowed": true, "visibility": "PUBLIC", "program": null, "sign_in_required": false},
-      "viewer_count": null,
-      "replay": null
-    }
-  ],
-  "replays": [
-    {
-      "id": "019b5f02-...",
-      "slug": "new-year-talk",
-      "title": "New Year Talk",
-      "status": "REPLAY_AVAILABLE",
-      "...": "...",
-      "replay": {"duration_sec": 3600, "chapters_count": 4, "position_sec": 610, "completed": false}
-    }
-  "items": [
-    {
-      "id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e",
-      "channel": "FOUNDATION",
-      "slug": "retreat-dates",
-      "title": "Retreat dates",
-      "summary": "The retreat moves to March.",
-      "body": "The retreat moves to **March**…",
-      "audience": "members",
-      "visibility": "SIGNED_IN",
-      "program": null,
-      "centre": {"id": "019b…", "slug": "accra", "name": "Accra Centre"},
-      "image": "https://images.example.org/…",
-      "link_url": null,
-      "link_label": null,
-      "pinned": true,
-      "pinned_until": "2027-02-01T00:00:00Z",
-      "is_read": false,
-      "published_at": "2027-01-04T09:00:00Z"
-    }
-  ],
-  "count": 1,
-  "next_offset": null
-}
-```
-
-`audience` is `public`, `members` or `students` (Inner Space). `summary` is the authored one, else the start of
-the text. `GET /v1/announcements/{id}` answers one (404 for anything the reader may not see).
-`POST /v1/announcements/{id}/read` clears one dot (`204`); `POST /v1/announcements/read-all` clears every dot the
-reader can see now and answers `{"marked": 3}`. Both need sign-in.
-
-### The inbox
-
-Sign-in required. Newest first; `?unread=true` only unread ones.
-
-```bash
-curl "$API/v1/notifications?limit=20" -H "Authorization: Bearer $TOKEN"
-```
-
-```json
-{
-  "items": [
-    {
-      "id": "019b…",
-      "title": "Retreat dates",
-      "body": "The retreat moves to March.",
-      "data": {"type": "announcement", "id": "019b5a10-…", "route": "/announcements/019b5a10-…"},
-      "is_read": false,
-      "created_at": "2027-01-04T09:00:00Z"
-    }
-  ],
-  "count": 1,
-  "next_offset": null
-}
-```
-
-`data.type` is one of `announcement` (`id`), `event_reminder` (`event_id`) or `message` (no screen of its own;
-open the notification's own page). Build the destination from the type and ids; don't follow `route` blindly.
-
-| Call | What it does |
-|---|---|
-| `GET /v1/notifications/unread-count` | `{"unread_count": 2}` for the bell. |
-| `GET /v1/notifications/{id}` | One of mine (404 otherwise). |
-| `POST /v1/notifications/{id}/read` | `{"updated": 1}` (0 when it was already read). |
-| `POST /v1/notifications/read-all` | `{"marked": 2, "ids": […]}`: keep the ids for Undo. |
-| `POST /v1/notifications/mark-unread` `{"ids": […]}` | The Undo. Only my own; at most 500. |
-| `DELETE /v1/notifications/{id}` | `204`. |
-
-### What I want pushed
-
-Sign-in required. `GET /v1/notifications/preferences`; `PATCH` changes only the fields sent and answers all of
-them. Topics decide pushes; the inbox keeps everything.
-
-```json
-{"announcements": true, "replies": true, "reminders": true, "daily_inspiration": false, "giving": false,
- "sms_bookings": true, "email": false, "quiet_hours_enabled": true, "quiet_start": "22:00", "quiet_end": "06:00"}
-```
-
-### Register the phone for pushes
-
-Sign-in optional: a guest's phone gets announcements for everyone; signed in, the phone gets that person's pushes
-too. The token goes in the body, never in a URL. `registration_key` is the app's own random id for the install:
-a new token from the same install replaces the old one.
-
-```bash
-curl -X POST "$API/v1/devices" -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
-  -d '{"token": "<fcm token>", "platform": "android", "registration_key": "8f1c…", "locale": "en-GH",
-       "timezone": "Africa/Accra", "permission_status": "granted"}'
-```
-
-`200 {"registered": true}`. `platform` is `IOS` or `ANDROID`, any case (422 otherwise). On sign-out:
-`POST /v1/devices/unregister {"registration_key": "8f1c…"}` → `204`.
-
-Pushes are not sent from development or production until Firebase is set up; the inbox works regardless.
-
-### Saved things
-
-Sign-in required. Save a teaching (content item, by id), an inspiration, event, course or practice (by id or
-slug). `PUT` saves, `DELETE` unsaves; both answer `{"kind": "event", "id": "…", "saved": true}` and are safe to
-repeat. 404 for something not shown; 422 for another kind.
-
-```bash
-curl -X PUT "$API/v1/saved/event/new-year-retreat" -H "Authorization: Bearer $TOKEN"
-curl "$API/v1/saved?kind=event" -H "Authorization: Bearer $TOKEN"
-```
-
-```json
-{
-  "counts": {"teaching": 3, "inspiration": 1, "event": 1, "course": 0, "practice": 0},
-  "total": 5,
-  "items": [
-    {"kind": "event", "id": "019b…", "saved_at": "2027-01-04T09:00:00Z", "title": "New Year retreat",
-     "image": null, "duration_sec": 7200, "item": null, "inspiration": null,
-     "event": {"…": "as in GET /v1/events"}, "course": null, "practice": null}
   "id": "019b6b10-…",
   "reference": "G-2026-0001",
   "kind": "PRAYER",
@@ -2573,130 +2781,6 @@ needing help in the next 30 days]}`. Hours are decimal strings.
 }
 ```
 
-`GET /v1/live/upcoming?category=Meditation` (the next 50) and
-`GET /v1/live/replays?category=&page=2` (20 a page, `next_page` null at the
-end) answer `{"results": [...], "categories": ["Meditation", ...], "next_page": null}`.
-
-### The player
-
-Sign-in optional. By id or slug. Everything the player needs; `stream` is null
-outside the join window or for someone who may not watch.
-
-```bash
-curl -X GET "$API/v1/live/evening-meditation" -H "Authorization: Bearer $TOKEN"
-  "reference": "JIVA-3F9A1C2B7D4E5F60",
-  "status": "PAID",
-  "amount_minor": 20000,
-  "currency": "GHS",
-  "receipt_number": "JIVA-3F9A1C2B7D4E5F60",
-  "gift_id": "019b5a20-1111-7c41-8a9d-4e6f1b2c3d4e",
-  "channel": "mobile_money",
-  "last4": "",
-  "cause": {"id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "title": "Aburi Retreat House", "has_goal": true, "raised_minor": 9360000, "goal_minor": 15000000, "progress_percent": 62},
-  "donor_name": "Kofi Asante",
-  "is_anonymous": false,
-  "monthly": null,
-  "monthly_started": false
-}
-```
-
-### My giving this year
-
-```bash
-curl -X GET "$API/v1/giving/mine/summary?year=2026" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-`200 OK`
-
-```json
-{
-  "id": "019b6a10-1c2d-7e3f-8a9b-0c1d2e3f4a5b",
-  "slug": "evening-meditation",
-  "title": "Evening Meditation",
-  "status": "LIVE",
-  "starts_at": "2027-01-08T18:00:00Z",
-  "ends_at": "2027-01-08T19:00:00Z",
-  "cover_image": null,
-  "category": "Meditation",
-  "host_name": "Dr. Baffour Jan",
-  "access": {"allowed": true, "visibility": "PUBLIC", "program": null, "sign_in_required": false},
-  "viewer_count": 42,
-  "replay": null,
-  "summary": "Thirty minutes of guided practice.",
-  "body": "",
-  "language": "en",
-  "location": "",
-  "viewer_count_visible": true,
-  "joined_count": 57,
-  "host": {"name": "Dr. Baffour Jan", "role": "Founder", "portrait": null},
-  "stream": {"playback_url": "https://.../live.m3u8", "playback_type": "HLS", "dvr_enabled": false, "low_latency": false, "captions_url": ""},
-  "replay_detail": null,
-  "chat": {"enabled": true, "visible_to_guests": true, "slow_mode_seconds": 0, "max_message_length": 300, "muted": false},
-  "questions": {"enabled": true, "open": true},
-  "giving": {"enabled": false, "campaign": null},
-  "saved": false,
-  "sharing_allowed": true,
-  "share_url": "https://www.jancosmicfoundation.org/live/evening-meditation",
-  "rescheduled_note": "",
-  "updated_at": "2027-01-08T17:40:00Z"
-}
-```
-
-After the stream, `replay_detail` is `{status, url, duration_sec, thumbnail,
-captions_url, available_until, chapters: [{at_sec, title}], position_sec,
-completed}`; `url` plays directly (a members-only file's link stops working
-after an hour, so read the player again for a new one). `giving` says whether
-the office wants Give on the player; gifts during a stream are not built yet
-(send people to the campaigns).
-
-### Watching, reacting, saving
-
-| Call | What it does |
-|---|---|
-| `POST /v1/live/<id>/viewers` `{"key": "<random per device>"}` | Counts this device as watching; send when playback starts and about every minute. Answers `{"viewer_count": 42}`. Sign-in optional. |
-| `DELETE /v1/live/<id>/viewers?key=...` | Stopped playing. |
-| `POST /v1/live/<id>/reactions` `{"kind": "APPRECIATE" \| "THANKS" \| "INSIGHT"}` | Signed in. `201 {"counts": {"APPRECIATE": 3, "THANKS": 1, "INSIGHT": 0}}`; `429` when faster than one every 3 seconds. |
-| `PUT` / `DELETE /v1/live/<id>/saved` | Signed in. Save or unsave the stream (`204`). |
-| `PUT /v1/live/<id>/replay-progress` `{"position_sec": 610, "completed": false}` | Signed in. Where they stopped in the replay (never past its end). |
-
-### Chat
-
-`GET /v1/live/<id>/chat` (sign-in optional, unless the office closed the chat
-to guests: `401`) gives the latest 50 messages; `?after=<message id>` gives
-the ones since (ids sort in time order). `pinned` is the message pinned by a
-moderator. A message a moderator hid keeps its place with `hidden: true` and
-empty `text`. `author_key` stands for the author within this stream (never
-their id), so the app can hide their messages after blocking them.
-
-```json
-{
-  "enabled": true,
-  "results": [
-    {"id": "019b6a12-...", "display_name": "Ama", "role": "PARTICIPANT", "text": "Hello from Kumasi",
-     "hidden": false, "pinned": false, "mine": false, "author_key": "3f2a9c0d1e4b5a6c",
-     "created_at": "2027-01-08T18:02:11Z"}
-  ],
-  "pinned": null
-}
-```
-
-`POST /v1/live/<id>/chat` `{"text": "..."}` (signed in) answers `201` with the
-message. Tags are removed; the length limit is `chat.max_message_length`.
-`429` `{"code": "slow_mode", "retry_after": 4}` in slow mode (and at most one
-message every 2 seconds); `403` with `code` `muted` or `chat_closed`; `400`
-`duplicate` for the same text twice in a row.
-
-`POST /v1/live/<id>/chat/<message id>/report` reports a message to the
-moderators (`204`, once per person). `POST /v1/live/<id>/chat/<message id>/block`
-hides that message's author from this person's chat in every stream (`204`).
-
-### Online sessions
-
-`GET /v1/sessions` (sign-in optional): upcoming and running sessions soonest
-first, or `?when=past`; `?kind=QA|MEETING|STUDY_CIRCLE`. `platform` names
-where it happens (`jcf_live` in the app, or `zoom`, `meet`, `jitsi`, `teams`,
-`whereby`, `other` from the link's address) without giving the link.
 ```bash
 curl -X POST "$API/v1/volunteer/opportunities/019b6d00-…/signup" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -2708,23 +2792,6 @@ curl -X POST "$API/v1/volunteer/opportunities/019b6d00-…/signup" \
 ```json
 [
   {
-    "id": "019b6b20-...",
-    "slug": "questions-with-dr-jan",
-    "title": "Questions with Dr. Jan",
-    "kind": "QA",
-    "starts_at": "2027-01-10T17:00:00Z",
-    "ends_at": "2027-01-10T18:00:00Z",
-    "cover_image": null,
-    "in_app": false,
-    "platform": {"key": "zoom", "label": "Zoom"},
-    "cancelled": false,
-    "ended": false,
-    "questions_enabled": true,
-    "questions_open": true,
-    "question_count": 6,
-    "rsvp": {"status": "INTERESTED", "going_count": 12, "interested_count": 4},
-    "access": {"allowed": true, "visibility": "SIGNED_IN", "program": null, "sign_in_required": false},
-    "join": {"opens_at": "2027-01-10T16:45:00Z", "closes_at": "2027-01-10T18:00:00Z", "allowed": false, "reason": "NOT_OPEN_YET"}
     "id": "019b6d20-…",
     "status": "PENDING",
     "needs_transport": true,
@@ -2742,57 +2809,221 @@ curl -X POST "$API/v1/volunteer/opportunities/019b6d00-…/signup" \
 ]
 ```
 
-`GET /v1/sessions/<id or slug>` adds `summary`, `body`, `language`, `host`,
-`questions: {enabled, open, count, answered_count, top}`, `attendance:
-{attended, source, can_confirm, opened_at, feedback}`, `recording: {available,
-kind, locked, duration_sec}`, `live_status` (the stream's status for an in-app
-session) and `rescheduled_note`.
+- All or nothing. Codes: `no_shift`, `bad_shift`, `too_young`, `closed`
+  (cancelled or started), `already`, `full`. Waiting and confirmed sign-ups
+  both hold a place. `needs_approval` roles start `PENDING` until a
+  coordinator confirms; the coordinator's phone shows once `CONFIRMED`.
+- `GET /v1/volunteer/shifts?when=upcoming|past` lists my sign-ups;
+  `GET /v1/volunteer/shifts/{id}` gives one (the id is the sign-up's).
+  A shift staff called off shows `status: "CANCELLED"`.
+- `POST /v1/volunteer/shifts/{id}/cancel`: "I can't come" (`not_active`,
+  `started`).
+- `GET /v1/volunteer/hours?year=2026` gives `{"year", "years": [2026, 2025],
+  "results": [{"id", "title", "date", "hours": "2.5", "source": "SHIFT" or
+  "SELF", "status": "PENDING" | "CONFIRMED", "note", "area"}]}` (declined
+  entries left out). Hours from a shift are confirmed when the coordinator
+  marks it done.
+- `POST /v1/volunteer/hours` with `{"title", "date": "2026-12-27", "hours":
+  "2.5", "note", "opportunity_id"}` logs hours by hand; they count once
+  staff confirm them. Codes: `no_title`, `bad_date` (the last 90 days),
+  `bad_hours` (half hours, 0.5 to 12).
 
-`join.reason` when not allowed: `SIGN_IN`, `NOT_ALLOWED`, `RSVP` (limited
-places: answer `GOING` first), `NOT_OPEN_YET`, `ENDED`, `CANCELLED`, `NO_LINK`.
+### On the staff side
+
+The staff portal decides all of this under `/v1/staff` (every change
+audited): `groups` and `group-members` (Perm `groups.manage`; centre leaders
+for their centre's groups), `guidance` and `guidance-categories`
+(`guidance.manage`; the audit log never holds a title or a letter),
+`testimonies` (`content.manage`: review, suggest, publish, decline), and
+`volunteering/…` shifts, sign-ups and hours (`volunteering.manage`; centre
+leaders for their centre's opportunities). See the OpenAPI spec.
+
+## 14. Engagement: announcements, inbox, saved, search
+
+Announcements are content items of type `ANNOUNCEMENT` (the same ones `GET /v1/content/announcements` lists for
+the home and the websites), with the app's extras: a centre that narrows who sees them, a pin, and read dots.
+Ids are UUIDs. Lists page by `offset` and `limit`; `next_offset` is null at the end.
+
+### Announcements
+
+Sign-in optional (a guest sees those for everyone, with no unread dots). `?audience=` is the app's chip:
+`everyone`, `members`, `students` or `centre` (anything else lists them all); `?pinned=true` only those pinned now.
+Pinned now first, then newest first. Someone sees an announcement when they may open it (its visibility and
+program) and, when it names a centre, only if they currently belong to that centre.
+
+```bash
+curl "$API/v1/announcements?audience=members&limit=20" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "items": [
+    {
+      "id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e",
+      "channel": "FOUNDATION",
+      "slug": "retreat-dates",
+      "title": "Retreat dates",
+      "summary": "The retreat moves to March.",
+      "body": "The retreat moves to **March**…",
+      "audience": "members",
+      "visibility": "SIGNED_IN",
+      "program": null,
+      "centre": {"id": "019b…", "slug": "accra", "name": "Accra Centre"},
+      "image": "https://images.example.org/…",
+      "link_url": null,
+      "link_label": null,
+      "pinned": true,
+      "pinned_until": "2027-02-01T00:00:00Z",
+      "is_read": false,
+      "published_at": "2027-01-04T09:00:00Z"
+    }
+  ],
+  "count": 1,
+  "next_offset": null
+}
+```
+
+`audience` is `public`, `members` or `students` (Inner Space). `summary` is the authored one, else the start of
+the text. `GET /v1/announcements/{id}` answers one (404 for anything the reader may not see).
+`POST /v1/announcements/{id}/read` clears one dot (`204`); `POST /v1/announcements/read-all` clears every dot the
+reader can see now and answers `{"marked": 3}`. Both need sign-in.
+
+### The inbox
+
+Sign-in required. Newest first; `?unread=true` only unread ones.
+
+```bash
+curl "$API/v1/notifications?limit=20" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "019b…",
+      "title": "Retreat dates",
+      "body": "The retreat moves to March.",
+      "data": {"type": "announcement", "id": "019b5a10-…", "route": "/announcements/019b5a10-…"},
+      "is_read": false,
+      "created_at": "2027-01-04T09:00:00Z"
+    }
+  ],
+  "count": 1,
+  "next_offset": null
+}
+```
+
+`data.type` is one of `announcement` (`id`), `event_reminder` (`event_id`) or `message` (no screen of its own;
+open the notification's own page). Build the destination from the type and ids; don't follow `route` blindly.
 
 | Call | What it does |
 |---|---|
-| `PUT /v1/sessions/<id>/rsvp` `{"status": "GOING" \| "INTERESTED" \| "NOT_GOING"}` | Signed in. The event's answer (the same as `PUT /v1/events/<id>/rsvp`); answers the session. `409` when over, cancelled or full. |
-| `DELETE /v1/sessions/<id>/rsvp` | Clears the answer. |
-| `POST /v1/sessions/<id>/join` `{"opening": true}` | `{"in_app": false, "event_id", "url", "platform", "meeting_id", "passcode"}` inside the window; `403` with `code` (a reason above) otherwise. `in_app: true` means open the player. `opening: true` notes that the app handed them over (for attendance). |
-| `PUT /v1/sessions/<id>/attendance` `{"attended": true, "feedback": "HELPFUL" \| "VERY_HELPFUL" \| "HARD_TO_FOLLOW", "opened_at", "returned_at"}` | Signed in. "Did you attend?", until 14 days after the end; the host's list (`source: "HOST"`) wins. In-app sessions record attendance themselves (`source: "STREAM"`). |
-| `GET /v1/sessions/<id>/recording` | `{session, kind, url, duration_sec, answered_count, chapters: [{question_id, at_sec, text, upvoted, mine}]}`. `kind: "REPLAY"` plays in the stream's player; `EXTERNAL` opens `url`. `404` before there is one, `403` for someone who may not watch. |
+| `GET /v1/notifications/unread-count` | `{"unread_count": 2}` for the bell. |
+| `GET /v1/notifications/{id}` | One of mine (404 otherwise). |
+| `POST /v1/notifications/{id}/read` | `{"updated": 1}` (0 when it was already read). |
+| `POST /v1/notifications/read-all` | `{"marked": 2, "ids": […]}`: keep the ids for Undo. |
+| `POST /v1/notifications/mark-unread` `{"ids": […]}` | The Undo. Only my own; at most 500. |
+| `DELETE /v1/notifications/{id}` | `204`. |
 
-### Questions
+### What I want pushed
 
-Questions wait for the office's review (`PENDING`) before anyone else sees
-them; then they are `APPROVED` (in the queue, `queue_position` from 1),
-`ANSWERED`, or `HIDDEN` with a `hidden_reason` (`MERGED`, `NOT_REACHED`,
-`OFF_TOPIC`, `OTHER`) and `hidden_note` the asker alone sees. An anonymous
-question shows `author_name: ""` to other members.
+Sign-in required. `GET /v1/notifications/preferences`; `PATCH` changes only the fields sent and answers all of
+them. Topics decide pushes; the inbox keeps everything.
 
-| Call | What it does |
-|---|---|
-| `GET /v1/sessions/<id>/questions?sort=TOP \| NEW \| ANSWERED` | `{session_id, open, count, answered_count, answering_now, results}`. The one being answered now is `answering_now`, not in `results`. Your own questions show in any state. |
-| `POST /v1/sessions/<id>/questions` `{"text", "topic": "MEDITATION" \| "DAILY_LIFE" \| "PATH" \| "OTHER" \| "", "is_anonymous"}` | Signed in. `201` with the question. `400` `duplicate`; `409` `closed`; `429` `too_many` with 3 still in review. |
-| `GET /v1/questions/mine`, `GET /v1/questions/upvoted` | Signed in. With `session: {id, title, starts_at, kind}`. |
-| `GET /v1/questions/<id>` | A question someone may see. |
-| `PATCH` / `DELETE /v1/questions/<id>` | Signed in. Edit or withdraw your own while it is `PENDING` (`409 not_pending` after). |
-| `PUT` / `DELETE /v1/questions/<id>/vote` | Signed in. Upvote a question in the queue (not your own), or take it back: `{"upvoted": true, "upvotes": 5}`. |
+```json
+{"announcements": true, "replies": true, "reminders": true, "daily_inspiration": false, "giving": false,
+ "sms_bookings": true, "email": false, "quiet_hours_enabled": true, "quiet_start": "22:00", "quiet_end": "06:00"}
+```
 
-### The staff side
+### Register the phone for pushes
 
-Staff with `events.manage` (administrators and media operations) run all of
-this from the portal; every change is audited.
+Sign-in optional: a guest's phone gets announcements for everyone; signed in, the phone gets that person's pushes
+too. The token goes in the body, never in a URL. `registration_key` is the app's own random id for the install:
+a new token from the same install replaces the old one.
 
-| Call | What it does |
-|---|---|
-| `/v1/staff/online-sessions` (list, get, create, edit, delete; `?event_id=`) | An online event's session settings: `kind`, `questions_enabled`, host, `visibility`, meeting id and passcode, the outside recording, `streams_in_app` with `playback_url`, `replay_id` (a video in our own storage), replay status and chapters, chat settings, `giving_enabled` and `campaign_id`. |
-| `GET /v1/staff/chat-reports` | Reported messages still waiting. |
-| `GET /v1/staff/events/<id>/chat?reported=true` | A stream's chat, with who wrote each message. |
-| `POST /v1/staff/chat-messages/<id>/moderate` `{"action": "HIDE" \| "SHOW" \| "PIN" \| "UNPIN" \| "DISMISS_REPORTS"}` | Hiding closes its reports. |
-| `GET`, `POST /v1/staff/events/<id>/mutes` `{"person_id", "until"}`, `DELETE .../mutes/<person id>` | Who may not post in a stream's chat. |
-| `GET /v1/staff/events/<id>/questions?status=` | The queue, with every asker's name. |
-| `POST /v1/staff/questions/<id>/decide` `{"action": "APPROVE" \| "HIDE" \| "ANSWERING_NOW" \| "ANSWERED", "hidden_reason", "hidden_note", "merged_into_id", "answer_text", "answer_at_sec"}` | Review, pin the one being answered, mark answered (with its time in the recording, which makes it a chapter). |
-| `GET /v1/staff/events/<id>/attendance`, `PUT .../attendance/<person id>` `{"attended": true}` | The host's attendance list (`null` clears a mark). |
+```bash
+curl -X POST "$API/v1/devices" -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"token": "<fcm token>", "platform": "android", "registration_key": "8f1c…", "locale": "en-GH",
+       "timezone": "Africa/Accra", "permission_status": "granted"}'
+```
 
-## 14. App start-up, help and legal
+`200 {"registered": true}`. `platform` is `IOS` or `ANDROID`, any case (422 otherwise). On sign-out:
+`POST /v1/devices/unregister {"registration_key": "8f1c…"}` → `204`.
+
+Pushes are not sent from development or production until Firebase is set up; the inbox works regardless.
+
+### Saved things
+
+Sign-in required. Save a teaching (content item, by id), an inspiration, event, course or practice (by id or
+slug). `PUT` saves, `DELETE` unsaves; both answer `{"kind": "event", "id": "…", "saved": true}` and are safe to
+repeat. 404 for something not shown; 422 for another kind.
+
+```bash
+curl -X PUT "$API/v1/saved/event/new-year-retreat" -H "Authorization: Bearer $TOKEN"
+curl "$API/v1/saved?kind=event" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "counts": {"teaching": 3, "inspiration": 1, "event": 1, "course": 0, "practice": 0},
+  "total": 5,
+  "items": [
+    {"kind": "event", "id": "019b…", "saved_at": "2027-01-04T09:00:00Z", "title": "New Year retreat",
+     "image": null, "duration_sec": 7200, "item": null, "inspiration": null,
+     "event": {"…": "as in GET /v1/events"}, "course": null, "practice": null}
+  ]
+}
+```
+
+Newest first; things taken down are left out. Exactly one of `item` (a feed card, never the body), `inspiration`,
+`event`, `course` (`slug`, `title`, `subtitle`, `program`, `cover_image`, `locked`) or `practice` (`slug`, `title`,
+`summary`, `duration_sec`, `locked`) is set, by `kind`. `counts` counts every kind whatever `?kind=` asks for.
+
+### Remind me before an event
+
+Sign-in required. `PUT /v1/events/{id or slug}/reminder` asks for a push about 30 minutes before it starts
+(409 for a cancelled event); `DELETE` takes it back. Both answer `{"saved": false, "reminder": true}`, as does
+`GET /v1/events/{id or slug}/mine` (have I saved it, asked to be reminded). `GET /v1/reminders` lists my upcoming
+reminded events: `[{"event_id": "…", "starts_at": "…", "title": "…"}]`. Reminders arrive in the inbox as
+`event_reminder`.
+
+### Search
+
+Sign-in optional. `GET /v1/search?q=stillness` (two characters or more) searches teachings and courses, practices,
+upcoming events, centres and announcements, up to ten of each. `&kind=` narrows to `teachings`, `practices`,
+`events`, `centres` or `announcements`; a `kind` with no `q` lists that kind (up to 30).
+
+```json
+{
+  "query": "stillness",
+  "total": 2,
+  "results": [
+    {"kind": "video", "id": "019b…", "slug": "on-stillness", "channel": "MASTER", "title": "On stillness",
+     "subtitle": "", "description": "A short talk.", "thumbnail": "https://…", "duration_sec": 900,
+     "date": "2026-11-02", "audience": "public", "locked": false},
+    {"kind": "course", "id": "019b…", "slug": "foundations", "channel": null, "title": "Foundations",
+     "subtitle": "", "description": "…", "thumbnail": null, "duration_sec": null, "date": null,
+     "audience": "students", "locked": true}
+  ]
+}
+```
+
+`kind` is `video`, `audio`, `written`, `course`, `practice`, `event` (with `date` its start), `centre` or
+`announcement`. Locked things are listed with their summary only. `GET /v1/search/popular` answers the five most
+searched words of the last 60 days: `{"results": ["peace", "stillness"]}`.
+
+### For staff
+
+Write the announcement as a content item (`/v1/staff/content-items`, type `ANNOUNCEMENT`; its visibility and
+program are the audience). Its centre and pin are `/v1/staff/announcement-settings` (`content_item_id`,
+`centre_id`, `pinned`, `pinned_until`). `POST /v1/staff/announcements/{id}/send` sends it once (content.manage):
+into the inbox of everyone it is for and to their phones, or, for everyone with no centre, to every phone without
+inbox entries; 409 when it is not published or was already sent (clear `sent_at` in its settings to send again).
+`GET /v1/staff/people/{id}/devices` lists a person's phones (people.view), without tokens.
+
+## 15. App start-up, help and legal
 
 ### Start-up check
 
@@ -2863,196 +3094,7 @@ Device details are kept only with `include_context: true`. `422` codes:
 - `GET /v1/support/problems` (signed in) lists their reports, newest first,
   with the office's `reply`. The reply is also emailed to them.
 
-  "year": 2026,
-  "currency": "GHS",
-  "total_minor": 250000,
-  "count": 2,
-  "causes_count": 2,
-  "by_cause": [
-    {"key": "cause-019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "kind": "cause", "label": "Aburi Retreat House", "amount_minor": 200000, "count": 1},
-    {"key": "general", "kind": "general", "label": "Where it is needed most", "amount_minor": 50000, "count": 1}
-  ],
-  "is_final": false,
-  "receipt_numbers": ["JIVA-3F9A1C2B7D4E5F60", "JIVA-0A1B2C3D4E5F6071"],
-  "years": [2026],
-  "recent": [],
-  "monthly": null,
-  "name": "Ama Mensah"
-}
-```
-
-### Start a monthly partnership
-
-```bash
-curl -X POST "$API/v1/giving/monthly" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"plan_id": "019b5a30-2222-7c41-8a9d-4e6f1b2c3d4e", "day_of_month": 3, "return_url": "jiva://payments/return"}'
-```
-
-`201 Created`: the same as a gift, with `monthly_id`. After paying, `POST /v1/giving/monthly/{reference}/verify`:
-
-```json
-{
-  "reference": "JIVA-7C1D2E3F40516273",
-  "status": "PAID",
-  "monthly_started": true,
-  "monthly": {
-    "id": "019b5a31-3333-7c41-8a9d-4e6f1b2c3d4e",
-    "status": "ACTIVE",
-    "amount_minor": 20000,
-    "currency": "GHS",
-    "plan": {"id": "019b5a30-2222-7c41-8a9d-4e6f1b2c3d4e", "name": "Partner"},
-    "cause": null,
-    "day_of_month": 3,
-    "next_charge_date": "2027-01-03",
-    "paused_until": null,
-    "card": {"brand": "visa", "last4": "2290"},
-    "charged_automatically": false,
-    "since": "2026-12-03T09:00:00Z",
-    "gifts_count": 1,
-    "gifts_total_minor": 20000
-  }
-}
-```
-
-## 15. The shop (JCF Organic)
-
-Anyone may browse and buy. Prices and stock are the server's: the app keeps the cart on the phone, `POST /v1/shop/quote` prices it, and `POST /v1/shop/orders` prices it again and holds the stock for 30 minutes. Send `expected_total_minor` (the total the person saw): a different total answers `409` `price_changed` with the new quote. Fresh produce is pickup only. Statuses and kinds are upper case (`DELIVERY`, `PICKUP`, `PAID`, `READY_FOR_PICKUP` …).
-
-A guest's order answers once with `access_key`: keep it on the phone and send it as `X-Shop-Order-Key` for that order, or many as `X-Shop-Order-Keys: REF:key,REF:key` to list them. Signed in, a person sees their own orders (and guest orders made with their email) without keys.
-
-Refusals: `{"detail": "…", "code": "…", "quote": {…}?}`, `409` for `out_of_stock`, `price_changed`, `confirmed`, `expired`, `cancelled`, `too_late`; `422` for `empty_cart`, `bad_lines`, `bad_fulfilment`, `fresh_pickup_only`, `no_delivery_zone`, `no_pickup_point`, `bad_name`, `bad_email`, `bad_phone`, `bad_address`, `bad_gps`, `refused`.
-
-| Endpoint | Sign-in | What |
-|---|---|---|
-| `GET /v1/shop/home` | optional | Categories, popular products, and signed in, `buy_again`. |
-| `GET /v1/shop/categories` | no | Categories that have products (`pickup_only` when all are fresh). |
-| `GET /v1/shop/products?category=&q=&sort=&price=&in_stock=&deliverable=` | no | `sort`: popular, newest, price_asc, price_desc. `price`: under_30, 30_60, over_60. |
-| `GET /v1/shop/products/{slug}` | no | Sizes with price and stock, photos. |
-| `GET /v1/shop/checkout-options` | optional | Delivery zones (fee by region) and pickup centres, the person's own first. |
-| `POST /v1/shop/quote` | no | `{lines: [{variant_id, quantity}], fulfilment, region, pickup_centre_id}`. |
-| `POST /v1/shop/orders` | optional | The quote's body plus `name`, `email`, `phone`, the address (`area`, `address_line`, `landmark`, `ghanapost_gps`) and `expected_total_minor`. Signed in, name and email default to the person's. |
-| `GET /v1/shop/orders` | optional | My orders (paid ones), newest first. |
-| `GET /v1/shop/orders/{reference}` | key or owner | With tracking `steps` (`done`, `now`, `todo`) and, once ready, `pickup_code`. |
-| `POST /v1/shop/orders/{reference}/pay` | key or owner | `{return_url}`: opens checkout for the order's total; the hold restarts. |
-| `POST /v1/shop/orders/{reference}/verify` | key or owner | `state`: `PENDING`, `CONFIRMED`, `FAILED`, `EXPIRED`, `CANCELLED` or `PAID_NOT_CONFIRMED` (paid after the stock had gone: refunded by the shop). |
-| `POST /v1/shop/orders/{reference}/cancel` | key or owner | Before packing only; a paid order is refunded by the shop. |
-
-### Order the cart
-
-```bash
-curl -X POST "$API/v1/shop/orders" \
-  -H "Content-Type: application/json" \
-  -d '{"lines": [{"variant_id": "019b5b00-aaaa-7c41-8a9d-4e6f1b2c3d4e", "quantity": 2}], "fulfilment": "DELIVERY", "region": "Greater Accra", "area": "Osu", "address_line": "12 Oxford Street", "name": "Kofi Asante", "email": "kofi@example.com", "phone": "+233244000000", "expected_total_minor": 7500}'
-```
-
-`201 Created` (shortened)
-
-```json
-{
-  "reference": "SHOP-1A2B3C4D5E",
-  "status": "PENDING_PAYMENT",
-  "fulfilment": "DELIVERY",
-  "items": [{"title": "Wildflower honey", "variant_label": "250 g", "quantity": 2, "unit_price_minor": 2500, "line_total_minor": 5000, "product_slug": "honey", "variant_id": "019b5b00-aaaa-7c41-8a9d-4e6f1b2c3d4e", "tone": "HONEY", "is_fresh": false, "image": "https://images.example.org/h.jpg"}],
-  "subtotal_minor": 5000,
-  "delivery_fee_minor": 2500,
-  "total_minor": 7500,
-  "currency": "GHS",
-  "steps": [{"key": "placed", "state": "done", "at": "2026-12-28T10:00:00Z"}, {"key": "paid", "state": "todo", "at": null}],
-  "can_cancel": true,
-  "expires_at": "2026-12-28T10:30:00Z",
-  "hold_active": true,
-  "access_key": "k3y-only-shown-once"
-}
-```
-
-### Pay and check
-
-```bash
-curl -X POST "$API/v1/shop/orders/SHOP-1A2B3C4D5E/pay" \
-  -H "X-Shop-Order-Key: k3y-only-shown-once" -H "Content-Type: application/json" \
-  -d '{"return_url": "jiva://payments/return"}'
-```
-
-`200 OK`: `{"reference": "JIVA-…", "checkout_url": "https://checkout.paystack.com/…", "callback_url": "jiva://payments/return", "amount_minor": 7500, "currency": "GHS", "access_code": "…", "expires_at": "…"}`. Then `POST /v1/shop/orders/SHOP-1A2B3C4D5E/verify` until `state` is not `PENDING`; the receipt number is the payment's reference.
-
-Newest first; things taken down are left out. Exactly one of `item` (a feed card, never the body), `inspiration`,
-`event`, `course` (`slug`, `title`, `subtitle`, `program`, `cover_image`, `locked`) or `practice` (`slug`, `title`,
-`summary`, `duration_sec`, `locked`) is set, by `kind`. `counts` counts every kind whatever `?kind=` asks for.
-
-### Remind me before an event
-
-Sign-in required. `PUT /v1/events/{id or slug}/reminder` asks for a push about 30 minutes before it starts
-(409 for a cancelled event); `DELETE` takes it back. Both answer `{"saved": false, "reminder": true}`, as does
-`GET /v1/events/{id or slug}/mine` (have I saved it, asked to be reminded). `GET /v1/reminders` lists my upcoming
-reminded events: `[{"event_id": "…", "starts_at": "…", "title": "…"}]`. Reminders arrive in the inbox as
-`event_reminder`.
-
-### Search
-
-Sign-in optional. `GET /v1/search?q=stillness` (two characters or more) searches teachings and courses, practices,
-upcoming events, centres and announcements, up to ten of each. `&kind=` narrows to `teachings`, `practices`,
-`events`, `centres` or `announcements`; a `kind` with no `q` lists that kind (up to 30).
-
-```json
-{
-  "query": "stillness",
-  "total": 2,
-  "results": [
-    {"kind": "video", "id": "019b…", "slug": "on-stillness", "channel": "MASTER", "title": "On stillness",
-     "subtitle": "", "description": "A short talk.", "thumbnail": "https://…", "duration_sec": 900,
-     "date": "2026-11-02", "audience": "public", "locked": false},
-    {"kind": "course", "id": "019b…", "slug": "foundations", "channel": null, "title": "Foundations",
-     "subtitle": "", "description": "…", "thumbnail": null, "duration_sec": null, "date": null,
-     "audience": "students", "locked": true}
-  ]
-}
-```
-
-`kind` is `video`, `audio`, `written`, `course`, `practice`, `event` (with `date` its start), `centre` or
-`announcement`. Locked things are listed with their summary only. `GET /v1/search/popular` answers the five most
-searched words of the last 60 days: `{"results": ["peace", "stillness"]}`.
-
-### For staff
-
-Write the announcement as a content item (`/v1/staff/content-items`, type `ANNOUNCEMENT`; its visibility and
-program are the audience). Its centre and pin are `/v1/staff/announcement-settings` (`content_item_id`,
-`centre_id`, `pinned`, `pinned_until`). `POST /v1/staff/announcements/{id}/send` sends it once (content.manage):
-into the inbox of everyone it is for and to their phones, or, for everyone with no centre, to every phone without
-inbox entries; 409 when it is not published or was already sent (clear `sent_at` in its settings to send again).
-`GET /v1/staff/people/{id}/devices` lists a person's phones (people.view), without tokens.
-
-- All or nothing. Codes: `no_shift`, `bad_shift`, `too_young`, `closed`
-  (cancelled or started), `already`, `full`. Waiting and confirmed sign-ups
-  both hold a place. `needs_approval` roles start `PENDING` until a
-  coordinator confirms; the coordinator's phone shows once `CONFIRMED`.
-- `GET /v1/volunteer/shifts?when=upcoming|past` lists my sign-ups;
-  `GET /v1/volunteer/shifts/{id}` gives one (the id is the sign-up's).
-  A shift staff called off shows `status: "CANCELLED"`.
-- `POST /v1/volunteer/shifts/{id}/cancel`: "I can't come" (`not_active`,
-  `started`).
-- `GET /v1/volunteer/hours?year=2026` gives `{"year", "years": [2026, 2025],
-  "results": [{"id", "title", "date", "hours": "2.5", "source": "SHIFT" or
-  "SELF", "status": "PENDING" | "CONFIRMED", "note", "area"}]}` (declined
-  entries left out). Hours from a shift are confirmed when the coordinator
-  marks it done.
-- `POST /v1/volunteer/hours` with `{"title", "date": "2026-12-27", "hours":
-  "2.5", "note", "opportunity_id"}` logs hours by hand; they count once
-  staff confirm them. Codes: `no_title`, `bad_date` (the last 90 days),
-  `bad_hours` (half hours, 0.5 to 12).
-
-### On the staff side
-
-The staff portal decides all of this under `/v1/staff` (every change
-audited): `groups` and `group-members` (Perm `groups.manage`; centre leaders
-for their centre's groups), `guidance` and `guidance-categories`
-(`guidance.manage`; the audit log never holds a title or a letter),
-`testimonies` (`content.manage`: review, suggest, publish, decline), and
-`volunteering/…` shifts, sign-ups and hours (`volunteering.manage`; centre
-leaders for their centre's opportunities). See the OpenAPI spec.
-
-## Programmes and registrations
+## 16. Programmes and registrations
 
 Retreats, courses, workshops and gatherings people register for. Money is in
 minor units (`*_minor`, pesewas or cents); kinds and statuses are upper case.
@@ -3185,7 +3227,7 @@ Staff run programmes in the console under `/v1/staff/programmes`,
 `/programme-registrations` (list, cancel, resolve a payment issue),
 `/programme-participants/…/check-in` and `/programme-waitlist`.
 
-## Consultations
+## 17. Consultations
 
 A signed-in member's own consultations with Dr. Baffour Jan, in person at a
 centre or by video, under `/v1/me/consultations` (sign-in required). The member
@@ -3312,24 +3354,7 @@ filters `centre_id`, `video=true`), `GET /v1/staff/consultations?needs_office=tr
 `GET /v1/staff/consultation-slots?mode=&centre_id=&day=` (the app's times on a
 day). The detail has the history with staff names.
 
-## 16. Not built yet
-
-| What | Notes |
-|---|---|
-| Sign in with Apple | Planned (Google is built, above). |
-| Password reset by emailed code | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
-| Push notifications, device registration | Planned. |
-| Journey extras | "Notify me when a level opens", practice-day and reflection requirements, level completion records and level certificates are not built. |
-| My activity: practice sessions, volunteering hours | Join the activity list when practice and volunteering move to JIVA. |
-| Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
-| Sending pushes to phones | Devices register and the inbox works; pushes are sent once Firebase is set up. |
-| Account deletion | Planned (needed for the app stores). |
-| Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are guidance requests of kind `PRAYER` (section 9). |
-| Office requests in this guide | Built but not written up here yet: asking for a consultation on the website form (`POST /v1/consultations`; the app's booking is under [Consultations](#consultations)), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
-| Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
-| Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |
-
-## 17. My learning
+## 18. My learning
 
 Sign-in required for everything here. One place for what someone is
 learning across teachings (content items) and Inner Space course lessons.
@@ -3399,7 +3424,7 @@ curl -X GET "$API/v1/me/learning/history?limit=30" \
 completion are kept (courses still count them); a row comes back once it is
 played again.
 
-## 18. Music & chants
+## 19. Music & chants
 
 Sign-in optional; signing in adds `saved`, "Recently played" and your own
 playlists (private: anyone else gets `404`). A track or teaching you may not
@@ -3452,7 +3477,7 @@ curl -X GET "$API/v1/music/playlists/019b5a40-…" \
 }
 ```
 
-## 19. Wallpapers and the media kit
+## 20. Wallpapers and the media kit
 
 `GET /v1/wallpapers?category=COSMIC` (sign-in optional): `categories` (every
 category with a wallpaper, with counts, whatever `category` filters), `items`
@@ -3470,3 +3495,19 @@ media kit at `/v1/staff/tracks`, `/v1/staff/playlists`,
 `/v1/staff/playlist-items`, `/v1/staff/wallpapers` and `/v1/staff/media-kit`
 (content permission; upload files first with `/v1/staff/uploads`, folders
 `music`, `wallpapers`, `media-kit`).
+
+## 21. Not built yet
+
+| What | Notes |
+|---|---|
+| Sign in with Apple | Planned (Google is built, above). |
+| Password reset by emailed code | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
+| Sending pushes to phones | Devices register and the inbox works; pushes go out once Firebase is set up and an FCM push backend is written (`PUSH_BACKEND`). Event reminders also need `send_event_reminders` on a schedule. |
+| Journey extras | "Notify me when a level opens", practice-day and reflection requirements, level completion records and level certificates are not built. |
+| Monthly giving charges | A monthly gift is a plan started by a paid first gift; the providers have no subscriptions, so later months are not charged automatically. |
+| Receipt and yearly-summary PDFs | Not built; the yearly summary can be emailed as text. |
+| Giving during a live stream | The stream keeps its campaign and `giving_enabled`; the gift itself is not linked to the stream yet. |
+| My activity: practice sessions, volunteering hours | Not in the activity list yet. |
+| Office requests in this guide | Built but not written up here yet: asking for a consultation on the website form (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. |
+| Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
+| Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |
