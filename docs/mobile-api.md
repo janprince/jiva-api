@@ -40,6 +40,9 @@ API=http://localhost:8000
 7. [Payments](#7-payments)
 8. [Centres](#8-centres)
 9. [Not built yet](#9-not-built-yet)
+10. [My learning](#10-my-learning)
+11. [Music & chants](#11-music--chants)
+12. [Wallpapers and the media kit](#12-wallpapers-and-the-media-kit)
 
 ## 1. Signing up and signing in
 
@@ -1847,3 +1850,145 @@ curl -X PUT "$API/v1/centres/accra/follow" \
 | Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
 | Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |
+
+## 10. My learning
+
+Sign-in required for everything here. One place for what someone is
+learning across teachings (content items) and Inner Space course lessons.
+Progress itself is still saved where it was: `PUT /v1/content/items/{id}/progress`
+for teachings, `PUT /v1/learning/lessons/{id}/progress` for lessons. Rows
+never carry a body or a playable id: open a row with its own endpoint
+(`kind: ITEM` → `/v1/content/channels/{channel}/items/{slug}`, `kind: LESSON`
+→ `/v1/learning/courses/{course.slug}/lessons/{slug}`), which checks access.
+
+### The learning hub
+
+`?status=NOT_STARTED|IN_PROGRESS|COMPLETED` narrows `courses`;
+`?kind=VIDEO|AUDIO|WRITTEN` narrows `up_next`. `resume` is the one thing to
+open now (the last thing started, else the next lesson of the last course).
+`in_progress` leaves out what the person may no longer open (a lapsed
+membership); history still shows it, `locked`.
+
+```bash
+curl -X GET "$API/v1/me/learning" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "summary": {"completed_lessons": 1, "completed_items": 0, "completed_courses": 0, "active_courses": 1,
+              "streak_days": 1, "total_seconds": 1020},
+  "resume": {
+    "kind": "ITEM", "id": "019b5a20-…", "slug": "a-talk", "title": "A Talk", "summary": "About a-talk",
+    "channel": "MASTER", "course": null, "media_kind": "VIDEO", "thumbnail": "https://img.example/a-talk.jpg",
+    "duration_sec": 900, "position_sec": 300, "completed": false, "locked": false,
+    "last_viewed_at": "2026-12-28T09:12:00Z"
+  },
+  "in_progress": [{"kind": "ITEM", "slug": "a-talk", "…": "…"},
+                  {"kind": "LESSON", "slug": "the-breath", "channel": null,
+                   "course": {"slug": "path-to-truth", "title": "Path To Truth"}, "…": "…"}],
+  "courses": [
+    {"id": "019b5a10-…", "slug": "path-to-truth", "title": "Path To Truth", "subtitle": "", "cover_image": null,
+     "lesson_count": 3, "completed_count": 1, "status": "IN_PROGRESS", "locked": false,
+     "current_lesson": {"kind": "LESSON", "slug": "the-breath", "…": "…"},
+     "last_viewed_at": "2026-12-28T09:02:00Z"}
+  ],
+  "up_next": [{"kind": "LESSON", "slug": "the-breath", "…": "…"}, {"kind": "LESSON", "slug": "stillness", "…": "…"}],
+  "recommended": [{"id": "…", "slug": "inner-light", "title": "Inner Light", "subtitle": "", "cover_image": null,
+                   "lesson_count": 6, "locked": true}]
+}
+```
+
+### Viewing and listening history
+
+Newest first, a page at a time (`?offset=0&limit=30`, up to 100). The rows
+are the hub's.
+
+```bash
+curl -X GET "$API/v1/me/learning/history?limit=30" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`: `{"items": [ …rows… ], "next_offset": 30}` (`null` at the end).
+
+### Take one out, or clear history
+
+`DELETE /v1/me/learning/history/items/{item_id}` (a teaching) or
+`DELETE /v1/me/learning/history/lessons/{lesson_id}` answer `204`;
+`POST /v1/me/learning/history/clear` answers `{"hidden": 12}`. Progress and
+completion are kept (courses still count them); a row comes back once it is
+played again.
+
+## 11. Music & chants
+
+Sign-in optional; signing in adds `saved`, "Recently played" and your own
+playlists (private: anyone else gets `404`). A track or teaching you may not
+open is listed `locked` with `audio_url: null`; play `audio_url` directly (a
+members-only file's link stops working after an hour: fetch again). Ids are
+UUIDs; `kind` is `CHANT`, `SONG`, `INSTRUMENTAL` or `SLEEP`.
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1/music/home` | `featured` (the playlist of the week, or null), `kinds` with counts, `recent` (signed in) |
+| `GET /v1/music/tracks?kind=CHANT&q=peace` | Tracks, up to 200 |
+| `GET /v1/music/tracks/{id}` | Adds `words`, `meaning`, `share_url` |
+| `POST /v1/music/tracks/{id}/played` | Sign-in required; feeds "Recently played": `{"track_id", "play_count"}` |
+| `PUT` / `DELETE /v1/music/tracks/{id}/saved` | Save or unsave (`204`) |
+| `GET /v1/music/playlists` | JCF's playlists, the playlist of the week first |
+| `GET /v1/music/playlists/mine` | Your own, last changed first |
+| `POST /v1/music/playlists/mine` | `{"title", "description"?}` → `201` with `items: []` |
+| `GET /v1/music/playlists/{id}` | A JCF playlist or your own, with `items` |
+| `PATCH` / `DELETE /v1/music/playlists/{id}` | Rename (`{"title"}`), delete; your own only |
+| `PUT` / `DELETE /v1/music/playlists/{id}/saved` | Save or unsave a playlist |
+| `POST /v1/music/playlists/{id}/items` | `{"kind": "TRACK" or "TEACHING", "id"}`: `201` added, `200` with `added: false` when it was there, `409` when full (500) |
+| `PUT /v1/music/playlists/{id}/items/order` | `{"item_ids": [...]}`, every entry once (`409` otherwise) |
+| `DELETE /v1/music/playlists/{id}/items/{item_id}` | Take an entry out; answers the playlist |
+
+```bash
+curl -X GET "$API/v1/music/playlists/019b5a40-…" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "id": "019b5a40-…", "slug": "morning", "title": "Morning", "description": "", "cover_image": null,
+  "is_curated": true, "is_mine": false, "is_featured": true, "saved": false,
+  "item_count": 2, "track_count": 1, "teaching_count": 1, "chant_count": 1,
+  "total_duration_sec": 780, "total_size_bytes": 3000000, "size_complete": false,
+  "updated_at": "2026-12-28T08:00:00Z",
+  "items": [
+    {"id": "019b5a41-…", "kind": "TRACK", "position": 0, "teaching": null,
+     "track": {"id": "019b5a30-…", "slug": "om-chant", "title": "Om Chant", "kind": "CHANT", "credit": "JCF Choir",
+               "duration_sec": 180, "size_bytes": 3000000, "cover_image": null,
+               "audio_url": "https://images.example.org/music/om-chant.mp3", "language": "", "locked": false,
+               "saved": false}},
+    {"id": "019b5a42-…", "kind": "TEACHING", "position": 1, "track": null,
+     "teaching": {"id": "019b5a20-…", "channel": "MASTER", "slug": "a-talk", "title": "A Talk",
+                  "summary": "About a-talk", "thumbnail": null, "media_kind": "AUDIO", "duration_sec": 600,
+                  "locked": false, "audio_url": "https://images.example.org/content/a-talk.mp3"}}
+  ]
+}
+```
+
+## 12. Wallpapers and the media kit
+
+`GET /v1/wallpapers?category=COSMIC` (sign-in optional): `categories` (every
+category with a wallpaper, with counts, whatever `category` filters), `items`
+and `media_kit_allowed`. Signing in, and a program's membership, show more.
+Each wallpaper has `sizes` keyed `PHONE`, `TABLET`, `DESKTOP` (only those
+uploaded): `{"url", "width", "height"}`.
+
+`GET /v1/media-kit` (sign-in required): logos, photos and documents
+(`kind` `LOGO`, `PHOTO`, `DOCUMENT`) with `file_url`, `thumbnail` and
+`size_bytes`. For anyone with a current membership; others get `403` with
+`{"detail": "The media kit is for members.", "code": "members_only"}`.
+
+Staff edit tracks, JCF's playlists and their entries, wallpapers and the
+media kit at `/v1/staff/tracks`, `/v1/staff/playlists`,
+`/v1/staff/playlist-items`, `/v1/staff/wallpapers` and `/v1/staff/media-kit`
+(content permission; upload files first with `/v1/staff/uploads`, folders
+`music`, `wallpapers`, `media-kit`).

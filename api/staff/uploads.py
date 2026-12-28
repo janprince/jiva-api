@@ -22,7 +22,8 @@ from .base import require
 
 router = Router(tags=["staff: uploads"])
 
-FOLDERS = ("courses", "lessons", "practices", "content", "inspirations", "events", "campaigns", "centres", "site")
+FOLDERS = ("courses", "lessons", "practices", "content", "inspirations", "events", "campaigns", "centres", "site", "music",
+           "wallpapers", "media-kit")
 MB = 1024 * 1024
 # kind → (content types, largest file, what to call them in an error)
 KINDS = {
@@ -30,6 +31,8 @@ KINDS = {
     "AUDIO": ({"audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/wav", "audio/x-wav", "audio/ogg"},
               500 * MB, "MP3, M4A, AAC, WAV or OGG audio"),
     "VIDEO": ({"video/mp4", "video/webm", "video/quicktime"}, 4 * 1024 * MB, "MP4, WebM or MOV video"),
+    # The media kit's documents.
+    "DOCUMENT": ({"application/pdf", "application/zip"}, 100 * MB, "a PDF or ZIP document"),
 }
 MAX_BYTES = max(limit for _, limit, _ in KINDS.values())
 
@@ -39,7 +42,7 @@ class UploadIn(Schema):
     filename: str = Field(..., min_length=1, max_length=255)
     content_type: str = Field(..., description="An image (jpeg, png, webp, avif; up to 10 MB), audio (mpeg, mp4, "
                                                "x-m4a, aac, wav, ogg; up to 500 MB) or video (mp4, webm, quicktime; "
-                                               "up to 4 GB).")
+                                               "up to 4 GB), or a document for the media kit (pdf, zip; up to 100 MB).")
     size_bytes: int = Field(..., ge=1, le=MAX_BYTES)
     private: bool = Field(False, description="Members-only audio or video: kept in the private bucket. Images are "
                                              "always public.")
@@ -47,7 +50,7 @@ class UploadIn(Schema):
 
 class UploadOut(Schema):
     key: str
-    kind: str = Field(..., description="IMAGE, AUDIO or VIDEO: the media kind to record.")
+    kind: str = Field(..., description="IMAGE, AUDIO, VIDEO or DOCUMENT: the media kind to record.")
     upload_url: str = Field(..., description="PUT the bytes here, with the same Content-Type, before it expires.")
     url: str = Field(..., description="Where everyone will see or play it; empty for a private file.")
     expires_in: int
@@ -64,7 +67,7 @@ def start_image_upload(request, body: UploadIn):
     _, limit, what = KINDS[kind]
     if body.size_bytes > limit:
         raise HttpError(422, f"That file is too large for {what} (up to {limit // MB:,} MB).")
-    private = body.private and kind != "IMAGE"
+    private = body.private and kind not in ("IMAGE", "DOCUMENT")
     if not (storage.is_configured() if private else storage.public_is_configured()):
         raise HttpError(503, "File storage is not set up yet.")
     key = storage.new_key(body.folder, body.filename)

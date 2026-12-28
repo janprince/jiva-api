@@ -46,6 +46,10 @@ class MediaAsset(Model):
     language = models.CharField(max_length=10, blank=True, help_text="ISO 639-1 code, e.g. en, tw.")
     duration_sec = models.PositiveIntegerField(null=True, blank=True)
     thumbnail = models.CharField(max_length=500, blank=True, help_text="Image URL or storage key.")
+    width = models.PositiveIntegerField(null=True, blank=True, help_text="Images: in pixels.")
+    height = models.PositiveIntegerField(null=True, blank=True, help_text="Images: in pixels.")
+    size_bytes = models.PositiveBigIntegerField(null=True, blank=True,
+                                                help_text="The file's size, for downloads (\"Download all · 41 MB\").")
     is_private = models.BooleanField(default=False, help_text="Members only: never cached or shown publicly.")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.READY)
     legacy_id = models.CharField(max_length=100, unique=True, null=True, blank=True)

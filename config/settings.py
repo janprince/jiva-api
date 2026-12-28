@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "apps.media",
     "apps.learning",
     "apps.content",
+    "apps.music",
     "apps.payments",
     "apps.legacy",
     "apps.messaging",
@@ -301,6 +302,8 @@ UNSUBSCRIBE_URL = env("UNSUBSCRIBE_URL", default="https://drbaffourjan.com/unsub
 # The website page a shared inspiration links to; its slug is appended. Which
 # website shows inspirations is still open (JCFMobile docs/OPEN_DECISIONS.md D-342).
 INSPIRATION_URL = env("INSPIRATION_URL", default="https://www.jancosmicfoundation.org/inspirations/")
+# A track's page on the website, for sharing (MUSIC_URL/<slug>).
+MUSIC_URL = env("MUSIC_URL", default="https://www.jancosmicfoundation.org/music/")
 # Who is told when someone sends a message from each website's contact form.
 INBOX_NOTIFY = {
     "FOUNDATION": env("INBOX_NOTIFY_FOUNDATION", default=""),

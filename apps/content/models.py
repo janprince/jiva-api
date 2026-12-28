@@ -16,6 +16,7 @@ from django.utils.text import slugify
 from apps.community.models import Centre
 from apps.core.models import Model, PublishStatus, one_of
 from apps.identity.models import Account
+from apps.learning.models import Lesson
 from apps.media.models import MediaAsset
 from apps.memberships.models import Program
 from apps.people.models import Person
@@ -509,3 +510,114 @@ class ShareTemplate(Model):
 
     def __str__(self) -> str:
         return self.name or self.code
+
+
+# --- Learning history -------------------------------------------------------------
+
+
+class HistoryHide(Model):
+    """A teaching or course lesson someone took out of their history (and
+    Continue). Its progress stays, so courses still count it; it comes back
+    when they play it again (its progress is newer than `hidden_at`)."""
+
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="+")
+    content_item = models.ForeignKey(ContentItem, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    lesson = models.ForeignKey(Lesson, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    hidden_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "history_hide"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(content_item__isnull=False, lesson__isnull=True)
+                | Q(content_item__isnull=True, lesson__isnull=False),
+                name="history_hide_item_or_lesson",
+            ),
+            models.UniqueConstraint(fields=["account", "content_item"], condition=Q(content_item__isnull=False),
+                                    name="history_hide_item_once"),
+            models.UniqueConstraint(fields=["account", "lesson"], condition=Q(lesson__isnull=False),
+                                    name="history_hide_lesson_once"),
+        ]
+
+
+# --- Wallpapers and the media kit ---------------------------------------------------
+
+
+class WallpaperCategory(models.TextChoices):
+    # The app's chips, in this order.
+    COSMIC = "COSMIC", "Cosmic"
+    NATURE = "NATURE", "Nature"
+    LIGHT = "LIGHT", "Light"
+    SYMBOLS = "SYMBOLS", "Symbols"
+
+
+class Wallpaper(Model):
+    """An image people save to their phone, tablet or computer. Staff upload
+    each size as an image (media); the phone size is required."""
+
+    Category = WallpaperCategory
+    Status = PublishStatus
+    Visibility = Visibility
+
+    title = models.CharField(max_length=120)
+    category = models.CharField(max_length=10, choices=Category.choices, default=Category.COSMIC)
+    image_phone = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, related_name="+")
+    image_tablet = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    image_desktop = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    visibility = models.CharField(max_length=15, choices=Visibility.choices, default=Visibility.PUBLIC)
+    visibility_program = models.ForeignKey(Program, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    position = models.PositiveIntegerField(default=0, help_text="Lower numbers come first.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    legacy_id = models.CharField(max_length=100, unique=True, null=True, blank=True)
+
+    class Meta:
+        db_table = "wallpaper"
+        ordering = ["position", "-created_at"]
+        constraints = [
+            one_of("category", WallpaperCategory, table="wallpaper"),
+            one_of("status", PublishStatus, table="wallpaper"),
+            one_of("visibility", Visibility, table="wallpaper"),
+            models.CheckConstraint(
+                condition=Q(visibility=Visibility.PROGRAM_MEMBERS, visibility_program__isnull=False)
+                | (~Q(visibility=Visibility.PROGRAM_MEMBERS) & Q(visibility_program__isnull=True)),
+                name="wallpaper_program_only_for_members",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class MediaKitKind(models.TextChoices):
+    LOGO = "LOGO", "Logo"
+    PHOTO = "PHOTO", "Photo"
+    DOCUMENT = "DOCUMENT", "Document"
+
+
+class MediaKitAsset(Model):
+    """A logo, photo or document members may use. The whole kit is for
+    members (anyone with a current membership)."""
+
+    Kind = MediaKitKind
+    Status = PublishStatus
+
+    title = models.CharField(max_length=120)
+    description = models.TextField(blank=True)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.LOGO)
+    file = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, related_name="+")
+    thumbnail = models.ForeignKey(MediaAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+                                  help_text="An optional preview, e.g. for a document.")
+    position = models.PositiveIntegerField(default=0, help_text="Lower numbers come first.")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    legacy_id = models.CharField(max_length=100, unique=True, null=True, blank=True)
+
+    class Meta:
+        db_table = "media_kit_asset"
+        ordering = ["position", "-created_at"]
+        constraints = [
+            one_of("kind", MediaKitKind, table="media_kit_asset"),
+            one_of("status", PublishStatus, table="media_kit_asset"),
+        ]
+
+    def __str__(self) -> str:
+        return self.title
