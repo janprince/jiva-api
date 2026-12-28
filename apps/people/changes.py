@@ -13,6 +13,11 @@ decision register). Nothing they send is written until the office approves.
   kept as the code.
 - A centre change makes that centre their primary one; an empty centre
   means "no centre yet" and clears the primary.
+- A second phone (TELEPHONE) is any other phone; empty removes it.
+- A photo is uploaded to private storage first (`photo_upload`) and sent as
+  its key. Approving makes it their photo (the old file is deleted); a
+  declined or withdrawn photo's file is deleted. Removing one's photo needs
+  no approval (`remove_photo`).
 """
 
 from datetime import date
@@ -20,6 +25,8 @@ from datetime import date
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+
+from apps.core import storage
 
 from .models import (
     ContactPoint, Gender, Person, ProfileChange, ProfileChangeRequest, ProfileChangeStatus, ProfileField,
@@ -37,8 +44,24 @@ class ChangeRefused(Exception):
 
 
 def _primary_phone(person: Person) -> str:
-    return (person.contact_points.filter(kind=ContactPoint.Kind.PHONE)
+    return (person.contact_points.filter(kind=ContactPoint.Kind.PHONE).exclude(is_primary=False, label=SECOND)
             .order_by("-is_primary", "created_at").values_list("value", flat=True).first() or "")
+
+
+def _second_phone_point(person: Person):
+    """The phone kept beside the primary one: the one labelled "second",
+    else the oldest other phone that is not for signing in."""
+    phones = person.contact_points.filter(kind=ContactPoint.Kind.PHONE, is_primary=False, can_sign_in=False)
+    return (phones.filter(label=SECOND).first()
+            or phones.exclude(value=_primary_phone(person)).order_by("created_at").first())
+
+
+SECOND = "second"
+PHOTO_FOLDER = "photos"
+
+
+def photo_prefix(person: Person) -> str:
+    return f"{PHOTO_FOLDER}/{person.id}/"
 
 
 def _primary_centre(person: Person):
@@ -61,7 +84,9 @@ def current_values(person: Person) -> dict[str, str]:
         Field.HOMETOWN: person.hometown,
         Field.COUNTRY: person.country,
         Field.PHONE: _primary_phone(person),
+        Field.TELEPHONE: getattr(_second_phone_point(person), "value", ""),
         Field.CENTRE: str(centre.id) if centre else "",
+        Field.PHOTO: person.photo,
     }
 
 
@@ -106,8 +131,10 @@ def _clean(field: str, raw) -> str:
             if code is None:
                 raise ValidationError({key: ["We do not know that country. Write its name in English."]})
             value = code
-    elif field == Field.PHONE:
+    elif field in (Field.PHONE, Field.TELEPHONE):
         if not value:
+            if field == Field.TELEPHONE:
+                return value
             raise ValidationError({key: ["Write a phone number."]})
         try:
             value = normalize_phone(value)
@@ -120,6 +147,30 @@ def _clean(field: str, raw) -> str:
     if len(value) > max_length:
         raise ValidationError({key: [f"Keep it under {max_length} characters."]})
     return value
+
+
+def _clean_photo(person: Person, raw) -> str:
+    """A key from this person's own `photo_upload`; removing goes through remove_photo."""
+    value = str(raw or "").strip()
+    if not value:
+        raise ValidationError({"photo": ["Remove your photo from your profile instead."]})
+    rest = value.removeprefix(photo_prefix(person))
+    if rest == value or not rest or "/" in rest or len(value) > ProfileChange._meta.get_field("after").max_length:
+        raise ValidationError({"photo": ValidationError("Upload the photo first.", code="invalid_photo")})
+    return value
+
+
+def _delete_file_later(key: str) -> None:
+    """Delete a photo from storage once the change is saved; a failure leaves
+    an orphaned file, never a broken record."""
+    def delete():
+        try:
+            storage.delete(key)
+        except storage.StorageError:
+            pass
+
+    if key and storage.is_configured():
+        transaction.on_commit(delete)
 
 
 def _uuid_or_none(value: str):
@@ -141,7 +192,7 @@ def submit(person: Person, changes: dict[str, object], note: str = "") -> Profil
     now = current_values(person)
     wanted = {}
     for field, raw in changes.items():
-        value = _clean(field, raw)
+        value = _clean_photo(person, raw) if field == Field.PHOTO else _clean(field, raw)
         if value != now[field]:
             wanted[field] = value
     if not wanted:
@@ -186,8 +237,12 @@ def _settle(req: ProfileChangeRequest) -> None:
 @transaction.atomic
 def withdraw(req: ProfileChangeRequest) -> ProfileChangeRequest:
     req = ProfileChangeRequest.objects.select_for_update().get(pk=req.pk)
-    if not req.changes.filter(status=ProfileChangeStatus.PENDING).update(status=ProfileChangeStatus.WITHDRAWN):
+    waiting = req.changes.filter(status=ProfileChangeStatus.PENDING)
+    photos = list(waiting.filter(field=Field.PHOTO).values_list("after", flat=True))
+    if not waiting.update(status=ProfileChangeStatus.WITHDRAWN):
         raise ChangeRefused("Nothing in this request is still waiting.")
+    for key in photos:
+        _delete_file_later(key)
     _settle(req)
     return req
 
@@ -222,6 +277,18 @@ def _apply(person: Person, change: ProfileChange) -> None:
             elif not point.is_primary:
                 point.is_primary = True
                 point.save(update_fields=["is_primary", "updated_at"])
+        case Field.TELEPHONE:
+            old = _second_phone_point(person)
+            if old is not None and old.value != value:
+                old.delete()
+            if value:
+                point, _ = ContactPoint.objects.get_or_create(person=person, kind=ContactPoint.Kind.PHONE, value=value)
+                if not point.is_primary and point.label != SECOND:
+                    point.label = SECOND
+                    point.save(update_fields=["label", "updated_at"])
+        case Field.PHOTO:
+            _delete_file_later(person.photo)
+            person.photo = value
         case Field.CENTRE:
             CentreAffiliation.objects.filter(person=person, is_primary=True).update(is_primary=False)
             if value:
@@ -252,6 +319,8 @@ def decide(req: ProfileChangeRequest, decisions: dict[str, tuple[bool, str]], *,
             if field == Field.CENTRE and change.after:
                 _clean(field, change.after)  # the centre may have closed since
             _apply(person, change)
+        elif field == Field.PHOTO:
+            _delete_file_later(change.after)
         change.status = ProfileChangeStatus.APPROVED if approve else ProfileChangeStatus.DECLINED
         change.reason = "" if approve else reason.strip()
         change.save(update_fields=["status", "reason", "updated_at"])
@@ -265,3 +334,20 @@ def decide(req: ProfileChangeRequest, decisions: dict[str, tuple[bool, str]], *,
 def pending_fields(person: Person) -> list[str]:
     return sorted(ProfileChange.objects.filter(person=person, status=ProfileChangeStatus.PENDING)
                   .values_list("field", flat=True))
+
+
+@transaction.atomic
+def remove_photo(person: Person) -> Person:
+    """Taking one's photo down needs no approval (D-316); a photo still
+    waiting is withdrawn too."""
+    person = Person.objects.select_for_update().get(pk=person.pk)
+    for change in ProfileChange.objects.filter(person=person, field=Field.PHOTO, status=ProfileChangeStatus.PENDING):
+        change.status = ProfileChangeStatus.WITHDRAWN
+        change.save(update_fields=["status", "updated_at"])
+        _delete_file_later(change.after)
+        _settle(change.request)
+    if person.photo:
+        _delete_file_later(person.photo)
+        person.photo = ""
+        person.save(update_fields=["photo", "updated_at"])
+    return person

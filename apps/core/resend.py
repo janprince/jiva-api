@@ -5,6 +5,7 @@ domain. The one network call is kept in `request`, so tests can replace it and
 none ever reaches Resend.
 """
 
+import base64
 import json
 import logging
 import urllib.error
@@ -45,8 +46,6 @@ def request(body: dict, *, api_key: str, timeout: float) -> dict:
 
 def payload(message) -> dict:
     """A Django EmailMessage as Resend's JSON."""
-    if message.attachments:
-        raise ResendError("Attachments are not supported by this backend.")
     body = {"from": message.from_email or settings.DEFAULT_FROM_EMAIL, "to": list(message.to),
             "subject": str(message.subject)}
     body["html" if message.content_subtype == "html" else "text"] = message.body
@@ -57,6 +56,15 @@ def payload(message) -> dict:
     for field in ("cc", "bcc", "reply_to"):
         if value := list(getattr(message, field) or []):
             body[field] = value
+    files = []
+    for attachment in message.attachments or []:
+        if not isinstance(attachment, tuple):
+            raise ResendError("Only (filename, content, mimetype) attachments are supported.")
+        filename, content, _mimetype = attachment
+        content = content.encode() if isinstance(content, str) else content
+        files.append({"filename": filename, "content": base64.b64encode(content).decode()})
+    if files:
+        body["attachments"] = files
     if message.extra_headers:
         body["headers"] = {k: str(v) for k, v in message.extra_headers.items()}
     return body

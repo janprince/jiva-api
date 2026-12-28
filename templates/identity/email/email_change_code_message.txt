@@ -1,0 +1,3 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}Your code to sign in with this email from now on is {{ code }}. It works for {{ minutes }} minutes.
+
+If you did not ask for this, you can ignore this email: nothing changes.{% endautoescape %}{% endblock content %}

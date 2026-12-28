@@ -54,6 +54,8 @@ INSTALLED_APPS = [
     "apps.office",
     "apps.service",
     "apps.live",
+    "apps.support",
+    "apps.certificates",
 ]
 
 MIDDLEWARE = [
@@ -311,6 +313,23 @@ INBOX_NOTIFY = {
     "DR_JAN": env("INBOX_NOTIFY_DR_JAN", default=""),
 }
 SIGN_IN_LINK_URL = env("SIGN_IN_LINK_URL", default="http://localhost:3000/auth/link?token=")
+# The public page a certificate's QR and PDF point to; its code is appended.
+CERTIFICATE_VERIFY_URL = env("CERTIFICATE_VERIFY_URL", default="https://www.jancosmicfoundation.org/verify/")
+
+# The mobile app's start-up check (GET /v1/app/bootstrap). Set with a deploy,
+# not from the console: a bad value must not be one click away, and
+# maintenance must work while the database is the problem.
+APP_MINIMUM_VERSION = env("APP_MINIMUM_VERSION", default="1.0.0")
+APP_LATEST_VERSION = env("APP_LATEST_VERSION", default="1.0.0")
+APP_STORE_URLS = {
+    "ios": env("APP_STORE_URL_IOS", default=""),
+    "android": env("APP_STORE_URL_ANDROID", default="https://play.google.com/store/apps/details?id=com.jcf.mobile"),
+}
+APP_MAINTENANCE = env.bool("APP_MAINTENANCE", default=False)
+APP_MAINTENANCE_TITLE = env("APP_MAINTENANCE_TITLE", default="")
+APP_MAINTENANCE_MESSAGE = env("APP_MAINTENANCE_MESSAGE", default="")
+APP_MAINTENANCE_ALLOW_OFFLINE = env.bool("APP_MAINTENANCE_ALLOW_OFFLINE", default=True)
+APP_MAINTENANCE_UNTIL = env("APP_MAINTENANCE_UNTIL", default="")  # ISO 8601: "expected back by"
 
 # Rate limits for sign-in codes and logins use the cache, so production needs a
 # cache shared by every API instance.

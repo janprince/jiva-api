@@ -40,12 +40,11 @@ def test_html_version_goes_along(sent):
     assert (sent[0][0]["text"], sent[0][0]["html"]) == ("Plain", "<p>Rich</p>")
 
 
-def test_attachments_are_refused_rather_than_dropped(sent):
+def test_attachments_go_along_as_base64(sent):
     m = EmailMessage("Hi", "Body", None, ["a@example.com"])
-    m.attach("a.txt", "x", "text/plain")
-    with pytest.raises(resend.ResendError, match="Attachments"):
-        m.send()
-    assert sent == []
+    m.attach("a.json", "{}", "application/json")
+    m.send()
+    assert sent[0][0]["attachments"] == [{"filename": "a.json", "content": "e30="}]
 
 
 def test_a_missing_key_is_an_error_unless_silent(sent, settings):

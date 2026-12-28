@@ -41,7 +41,8 @@ API=http://localhost:8000
 8. [Centres](#8-centres)
 9. [Practice and the journey](#9-practice-and-the-journey)
 10. [Live streams and online sessions](#10-live-streams-and-online-sessions)
-11. [Not built yet](#11-not-built-yet)
+11. [App start-up, help and legal](#11-app-start-up-help-and-legal)
+12. [Not built yet](#12-not-built-yet)
 
 ## 1. Signing up and signing in
 
@@ -611,10 +612,10 @@ curl -X POST "$API/v1/me/memberships/foundation" \
 
 `GET /v1/me/profile` is what the profile screens show: name, gender
 (`FEMALE`, `MALE` or empty), date of birth (`YYYY-MM-DD` or empty), the
-sign-in email, the primary phone (E.164), profession, residence, hometown,
+sign-in email, the primary phone (E.164), a second phone (`telephone`), profession, residence, hometown,
 country (two letters, and `country_name` in English), the primary `centre` (`{id, slug, name}` or null),
 `is_member` / `is_student` / `student_level`, `on_record_since`, a five-minute
-`photo_url` (null without a photo), `photos_enabled`, the three privacy
+`photo_url` (null without a photo), `photos_enabled`, `membership_number`, the three privacy
 switches, and `pending_fields`: fields with a change waiting for the office.
 
 The privacy switches change at once:
@@ -660,8 +661,9 @@ curl -X POST "$API/v1/me/changes" \
 ```
 
 - Fields: `NAME`, `GENDER`, `DATE_OF_BIRTH`, `PROFESSION`, `RESIDENCE`,
-  `HOMETOWN`, `COUNTRY`, `PHONE`, `CENTRE` (a centre's id; empty for "no
-  centre yet"). `COUNTRY` takes an English name or a two-letter code and is
+  `HOMETOWN`, `COUNTRY`, `PHONE`, `TELEPHONE` (a second phone; empty removes
+  it), `CENTRE` (a centre's id; empty for "no centre yet"), `PHOTO` (the key
+  from `POST /v1/me/photo/upload`, below). `COUNTRY` takes an English name or a two-letter code and is
   kept as the code; its changes carry the names in `before_label` /
   `after_label`, as `CENTRE` changes carry centre names. Fields equal to the
   record are dropped; if none are left the
@@ -675,8 +677,139 @@ curl -X POST "$API/v1/me/changes" \
 - `GET /v1/me/changes` lists the requests, newest first.
   `POST /v1/me/changes/{id}/withdraw` withdraws what still waits (`409` when
   nothing does).
-- The email (a code to the new address) and the photo are not changed here
-  yet.
+- The sign-in email is not changed here: see below.
+
+### Changing the sign-in email
+
+Email is how people sign in, so the new address proves itself with a code:
+
+```bash
+curl -X POST "$API/v1/me/email/code" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"email": "ama.new@example.com"}'
+# {"masked_destination": "a•••••@example.com", "retry_after": 30}
+
+curl -X POST "$API/v1/me/email/confirm" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"email": "ama.new@example.com", "code": "123456"}'
+```
+
+`200 OK` with the profile: the change is made at once (no office review).
+This device stays signed in; every other device is signed out, the old
+address is told, and the change is audited. The old address stays on the
+record as an ordinary contact detail.
+
+- `422` codes: `invalid_value`, `nothing_changed` (already their email),
+  `email_in_use` (someone else signs in with it), `invalid_code` (wrong or
+  older than ten minutes). After five wrong codes the confirm answers `429`:
+  ask for a new code. Asking again within 30 s answers the same
+  `retry_after` without sending another.
+
+### The photo
+
+The photo goes straight to private storage; the API never sees its bytes.
+
+1. `POST /v1/me/photo/upload` `{"content_type": "image/jpeg", "size_bytes": 182044}`
+   → `{key, upload_url, expires_in}` (JPEG, PNG, WebP or HEIC, up to 5 MB;
+   `503` while storage is not set up, which `photos_enabled: false` also says).
+2. `PUT` the bytes to `upload_url` with the same `Content-Type` and **no**
+   `Authorization` header.
+3. Send the key as `PHOTO` in `POST /v1/me/changes`. The office sees it and
+   approves or declines it; a declined or withdrawn photo's file is deleted.
+
+`DELETE /v1/me/photo` takes the photo down at once (no approval) and
+withdraws one still waiting; `200 OK` with the profile.
+
+### Membership card
+
+`GET /v1/me/card`:
+
+```json
+{
+  "full_name": "Ama Mensah",
+  "membership_number": "JCF-M-00042",
+  "centre": "Accra",
+  "is_member": true,
+  "is_student": true,
+  "student": {"level_number": 1, "level_title": "Beginner", "lessons_done": 3, "lessons_total": 12},
+  "status": "ACTIVE",
+  "photo_url": "https://…",
+  "qr": "eyJrIjoi…:1tX…:abc…",
+  "updated_at": "2026-12-28T10:00:00Z"
+}
+```
+
+- A member or student gets a number the first time; it never changes.
+  `status` is `INACTIVE` (and `qr` empty) without a current membership.
+- `qr` is a signed code with no name, phone or email in it. Anyone can check
+  it: `GET /v1/cards/{qr}` (no sign-in, limited per address) →
+  `{status: "VALID", name, membership_number, centre, is_member, is_student}`,
+  `status: "REPLACED"` for an old code, `404` for one we never made.
+- `POST /v1/me/card/new-code` ("Get a new code") stops the old code at once.
+
+### My activity
+
+`GET /v1/me/activity?kind=&before=` lists what they did, newest first, 40 at
+a time: `{results: [...], next_before}` (send `next_before` as `before` for
+older; null at the end).
+
+```json
+{"id": "learning:019b…", "source": "learning", "kind": "learning",
+ "occurred_at": "2026-12-27T18:02:11Z", "title": "Lesson 1", "route": "/lessons/series/grounding",
+ "hideable": true, "reference": "", "status": "", "amount": null, "currency": "",
+ "learning_kind": "lesson", "course_title": "Grounding", "starts_at": null}
+```
+
+- Sources: `event` (answers to events), `order` (paid payments: `kind`
+  `registration` for memberships, `giving` for gifts and offerings, `order`
+  for event tickets, with `reference`, `amount` and `currency`), `learning`
+  (finished course lessons) and `teaching` (finished teachings).
+- `GET /v1/me/activity/{source}/{id}` is one entry (`404` once hidden).
+- `POST /v1/me/activity/{source}/{id}/hide` takes a finished lesson or
+  teaching off the list (`204`; `403` for other sources); `DELETE` on the same
+  path puts it back. The record itself stays.
+
+### Data and privacy
+
+- `GET /v1/me/privacy` → `{data_export, account_deletion}`: the latest of
+  each (or null) as `{id, kind, status, created_at, completed_at, due_by,
+  grace_ends_at, note}`. Statuses: `PENDING`, `IN_PROGRESS`, `COMPLETED`,
+  `DECLINED` (with `note`), `CANCELLED`.
+- `POST /v1/me/privacy/data-export` asks for a copy (`201`; `200` with the open
+  one when asked again). The office emails it as a JSON file.
+- `POST /v1/me/privacy/account-deletion` `{"confirm": true, "reason": "…"}`
+  asks to delete the account (`422` code `confirm_required` without
+  `confirm`). It can be cancelled until `grace_ends_at` (seven days):
+  `POST /v1/me/privacy/account-deletion/cancel` (`404` with none open, `409`
+  once the office has started). The office answers by `due_by` (30 days).
+  Completing it closes the app account (sign-in stops everywhere); payments and
+  history stay with the office as the law requires.
+
+### Downloads
+
+`POST /v1/me/downloads/check` `{"teachings": ["<content item id>", …]}`
+answers which downloads may still be kept when their 28 days are up:
+`{teachings: [ids still allowed], checked: ["teachings"], expires_in_days: 28,
+checked_at}`. Ids left out of `teachings` are removed from the phone. Kinds not
+in `checked` (music tracks, until music moves here) are neither renewed nor
+removed.
+
+### Certificates
+
+- `GET /v1/me/certificates` → `{results, next_level}`, newest first. Each:
+  `{code: "JCF-C-2026-0001", kind: "COURSE" | "LEVEL", title, context_title,
+  holder_name, level, course_slug, issued_at, status: "VALID" | "REVOKED",
+  revoked_at, verify_url}`. A course certificate is issued when every
+  published lesson of the course is finished (reading the list issues any
+  still owed); level certificates are issued by the office. `next_level` is
+  the Inner Space level they are on (`{level, number, title, percent}`) while
+  it has no certificate.
+- `GET /v1/me/certificates/{code}` is one (`404` for anyone else's).
+- `GET /v1/me/certificates/{code}/pdf` is the A4 PDF (`application/pdf`);
+  `410` once revoked.
+- Anyone can check one: `GET /v1/certificates/verify/{code}` (no sign-in,
+  limited per address) → `{code, status, holder_name, title, context_title,
+  issued_at}`; `404` for an unknown code.
 
 ## 3. Inner Space courses
 
@@ -2212,15 +2345,86 @@ this from the portal; every change is audited.
 | `POST /v1/staff/questions/<id>/decide` `{"action": "APPROVE" \| "HIDE" \| "ANSWERING_NOW" \| "ANSWERED", "hidden_reason", "hidden_note", "merged_into_id", "answer_text", "answer_at_sec"}` | Review, pin the one being answered, mark answered (with its time in the recording, which makes it a chapter). |
 | `GET /v1/staff/events/<id>/attendance`, `PUT .../attendance/<person id>` `{"attended": true}` | The host's attendance list (`null` clears a mark). |
 
-## 11. Not built yet
+## 11. App start-up, help and legal
+
+### Start-up check
+
+`GET /v1/app/bootstrap`, sent with `X-App-Version` and `X-Platform` (`ios` or
+`android`), and the token if there is one. It never answers `401`: a missing,
+expired or invalid token is a guest.
+
+```json
+{
+  "server_time": "2026-12-28T10:00:00Z",
+  "maintenance": {"enabled": false, "title": null, "message": null, "allow_offline": true, "expected_back": null},
+  "version": {"minimum_supported": "1.0.0", "latest": "1.0.0", "update_required": false,
+              "store_url": "https://play.google.com/store/apps/details?id=com.jcf.mobile"},
+  "session": {"authenticated": true, "user_type": "member"},
+  "initial_route": "/home"
+}
+```
+
+`user_type`: `guest`, `contact` (signed in, no membership), `member`
+(Foundation) or `student` (Inner Space). Versions and maintenance are set with
+a deploy (`APP_*` settings), not from the console, so maintenance works while
+the database is the problem.
+
+### Terms and privacy policy
+
+`GET /v1/app/legal/terms` or `/v1/app/legal/privacy` (no sign-in) → `{kind,
+version, language, language_fallback, title, body (Markdown), effective_from,
+updated_at}`: the newest published version in force, in the
+`Accept-Language` language or else English. `404` when none is published: show
+"not published yet", never text of your own. Staff publish them at
+`/v1/staff/legal-documents`.
+
+### Contacting the office
+
+`GET /v1/support` (sign-in optional) → `{channels: {whatsapp, email, phone},
+office_days: [1,2,3,4,5], office_opens: "09:00", office_closes: "17:00",
+about: {centres, teachings, languages, website, story_url, social: [{name,
+url}]}, centre}`; `centre` is the signed-in person's centre (`{id, name, phone,
+email, whatsapp_link}`) or null. A blank channel should be hidden.
+
+### Help centre (FAQ)
+
+`GET /v1/support/faq?q=&category=` (no sign-in) → `{language, fallback,
+results: [{id, category, question, answer}]}` in the `Accept-Language`
+language, else English (`fallback: true`). Categories: `ACCOUNT`, `PAYMENTS`,
+`PRACTICE`, `LEARNING`, `PROGRAMMES`, `APP`.
+`POST /v1/support/faq/{id}/helpful` `{"helpful": true}` → `204`.
+
+### Report a problem
+
+```bash
+curl -X POST "$API/v1/support/problems" -H "Content-Type: application/json" \
+  -d '{"category": "BROKEN", "details": "The player froze", "include_context": true,
+       "app_version": "1.0.3", "platform": "android", "os_version": "14",
+       "device_model": "Pixel 7", "locale": "en", "screen": "/lessons"}'
+```
+
+`201 Created` → `{id, reference: "JCF-PR-000012", category, details, status,
+created_at, reply, replied_at}`. Guests may report (limited per address).
+Device details are kept only with `include_context: true`. `422` codes:
+`invalid_category`, `details_required`, `details_too_long`,
+`invalid_screenshot`.
+
+- A screenshot (signed in only): `POST /v1/support/problems/screenshot`
+  `{"content_type": "image/jpeg", "size_bytes": 81234}` → `{key, upload_url,
+  expires_in}`; `PUT` the bytes there (no `Authorization` header) and send the
+  key as `screenshot_key`.
+- `GET /v1/support/problems` (signed in) lists their reports, newest first,
+  with the office's `reply`. The reply is also emailed to them.
+
+## 12. Not built yet
 
 | What | Notes |
 |---|---|
 | Sign in with Apple | Planned (Google is built, above). |
-| Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
+| Password reset by emailed code | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
 | Push notifications, device registration | Planned. |
 | Journey extras | "Notify me when a level opens", practice-day and reflection requirements, level completion records and level certificates are not built. |
-| Account deletion | Planned (needed for the app stores). |
+| My activity: practice sessions, volunteering hours | Join the activity list when practice and volunteering move to JIVA. |
 | Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
 | Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |

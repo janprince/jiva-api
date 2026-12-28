@@ -1,0 +1,3 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}You now sign in with {{ new_email }} instead of this address, and you were signed out on your other devices.
+
+If this was not you, reply to this email or contact the office straight away.{% endautoescape %}{% endblock content %}

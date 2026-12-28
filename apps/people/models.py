@@ -41,6 +41,11 @@ class Person(Model):
     hometown = models.CharField(max_length=255, blank=True)
     profession = models.CharField(max_length=255, blank=True)
     photo = models.CharField(max_length=500, blank=True, help_text="Storage key of the profile photo.")
+    # The membership card (apps/people/card.py).
+    membership_number = models.CharField(max_length=20, unique=True, null=True, blank=True,
+                                         help_text="JCF-M-00001, given once to a member or student.")
+    card_key = models.CharField(max_length=32, blank=True,
+                                help_text="What the card's QR code proves; a new one stops the old code working.")
     # What the person lets others see or do (the app's privacy switches).
     leader_may_contact = models.BooleanField(default=True, help_text="Their centre leader may reach out.")
     show_name_in_groups = models.BooleanField(default=True, help_text="First name shown in group member lists.")
@@ -130,8 +135,9 @@ class CareRecord(Model):
 
 
 class ProfileField(models.TextChoices):
-    """What a person may ask to change about themselves. Email (needs a code
-    to the new address) and the photo come separately."""
+    """What a person may ask to change about themselves. The sign-in email
+    changes by a code sent to the new address (apps/identity/email_change.py),
+    not here; a photo is uploaded first and sent as its storage key."""
 
     NAME = "NAME", "Name"
     GENDER = "GENDER", "Gender"
@@ -141,7 +147,9 @@ class ProfileField(models.TextChoices):
     HOMETOWN = "HOMETOWN", "Hometown"
     COUNTRY = "COUNTRY", "Country"
     PHONE = "PHONE", "Phone"
+    TELEPHONE = "TELEPHONE", "Second phone"
     CENTRE = "CENTRE", "Centre"
+    PHOTO = "PHOTO", "Photo"
 
 
 class ProfileChangeStatus(models.TextChoices):
@@ -205,3 +213,47 @@ class ProfileChange(Model):
             models.UniqueConstraint(fields=["person", "field"], condition=Q(status="PENDING"),
                                     name="profile_change_one_pending"),
         ]
+
+
+class ActivityHideSource(models.TextChoices):
+    LEARNING = "LEARNING", "A finished lesson"
+    TEACHING = "TEACHING", "A finished teaching"
+
+
+class ActivityHide(Model):
+    """An entry the person took off "My activity" (apps/people/activity.py).
+    The record itself stays; removing this row puts it back."""
+
+    Source = ActivityHideSource
+
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="+")
+    source = models.CharField(max_length=10, choices=Source.choices)
+    object_id = models.UUIDField()
+
+    class Meta:
+        db_table = "activity_hide"
+        constraints = [
+            one_of("source", ActivityHideSource, table="activity_hide"),
+            models.UniqueConstraint(fields=["person", "source", "object_id"], name="activity_hide_once"),
+        ]
+
+
+class NumberCounter(Model):
+    """The last number given out in a series (membership numbers). Taken
+    with an UPDATE inside the caller's transaction, so two at once queue on
+    the row and never share a number."""
+
+    name = models.CharField(max_length=40, unique=True)
+    last = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "number_counter"
+
+
+def next_number(name: str) -> int:
+    """The next number in `name`'s series. Call inside a transaction."""
+    from django.db.models import F
+
+    NumberCounter.objects.get_or_create(name=name)
+    NumberCounter.objects.filter(name=name).update(last=F("last") + 1)
+    return NumberCounter.objects.get(name=name).last

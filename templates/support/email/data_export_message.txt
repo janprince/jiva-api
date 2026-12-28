@@ -1,0 +1,3 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}As you asked, the file attached holds the information we keep about you: your details, centres, memberships, payments, event answers, learning and requests to the office.
+
+If anything in it is wrong, you can ask for a change in the app (Profile) or reply to this email.{% endautoescape %}{% endblock content %}

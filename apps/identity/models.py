@@ -68,3 +68,20 @@ class SignInLink(Model):
     class Meta:
         db_table = "sign_in_link"
         constraints = [one_of("purpose", SignInLinkPurpose, table="sign_in_link")]
+
+
+class EmailChangeCode(Model):
+    """A code sent to the address someone wants to sign in with instead
+    (apps/identity/email_change.py). Only its SHA-256 is kept; it works for
+    ten minutes and five tries."""
+
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="+")
+    email = models.CharField(max_length=254)
+    code_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "email_change_code"
+        indexes = [models.Index(fields=["account", "-created_at"], name="email_change_code_latest")]
