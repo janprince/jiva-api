@@ -5,7 +5,7 @@ grant portal access, and a portal role does not make someone a member here.
 """
 
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 from apps.core.models import Model, one_of
 from apps.identity.models import Account
@@ -122,3 +122,95 @@ class Representative(Model):
 
     class Meta:
         db_table = "representative"
+
+
+# --- Volunteering in the app (app design 16) -------------------------------------------------
+# People sign up for dated shifts of a volunteer opportunity (apps/office).
+# A sign-up holds a place whether it is confirmed or waiting, so a shift never
+# has more people than places. Hours come from a shift the coordinator marks
+# done (confirmed at once) or are logged by hand and confirmed by staff.
+
+
+class VolunteerShift(Model):
+    opportunity = models.ForeignKey("office.VolunteerOpportunity", on_delete=models.CASCADE, related_name="shifts")
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    capacity = models.PositiveIntegerField(null=True, blank=True, help_text="Blank for no limit.")
+    note = models.CharField(max_length=300, blank=True, help_text="What this shift is about.")
+    meeting_point = models.CharField(max_length=200, blank=True)
+    transport_note = models.CharField(max_length=200, blank=True,
+                                      help_text='e.g. "Bus leaves East Legon at 6:00". Offers transport when set.')
+    is_cancelled = models.BooleanField(default=False)
+    completed_at = models.DateTimeField(null=True, blank=True, help_text="Marked done; hours recorded.")
+
+    class Meta:
+        db_table = "volunteer_shift"
+        ordering = ["starts_at"]
+        constraints = [models.CheckConstraint(condition=Q(ends_at__gt=F("starts_at")),
+                                              name="volunteer_shift_ends_after_start")]
+
+
+class SignupStatus(models.TextChoices):
+    PENDING = "PENDING", "Waiting for the coordinator"
+    CONFIRMED = "CONFIRMED", "Confirmed"
+    DECLINED = "DECLINED", "Declined"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class VolunteerSignup(Model):
+    Status = SignupStatus
+    HOLDING = (SignupStatus.PENDING, SignupStatus.CONFIRMED)
+
+    shift = models.ForeignKey(VolunteerShift, on_delete=models.CASCADE, related_name="signups")
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="volunteer_signups")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.CONFIRMED)
+    needs_transport = models.BooleanField(default=False)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "volunteer_signup"
+        constraints = [
+            one_of("status", SignupStatus, table="volunteer_signup"),
+            models.UniqueConstraint(fields=["shift", "person"], name="volunteer_signup_once"),
+        ]
+
+
+class HoursSource(models.TextChoices):
+    SHIFT = "SHIFT", "From a shift"
+    SELF = "SELF", "Logged by the volunteer"
+
+
+class HoursStatus(models.TextChoices):
+    PENDING = "PENDING", "Waiting for confirmation"
+    CONFIRMED = "CONFIRMED", "Confirmed"
+    DECLINED = "DECLINED", "Not confirmed"
+
+
+class ServiceHours(Model):
+    Source = HoursSource
+    Status = HoursStatus
+
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="service_hours")
+    signup = models.OneToOneField(VolunteerSignup, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="service_hours")
+    opportunity = models.ForeignKey("office.VolunteerOpportunity", on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name="service_hours")
+    title = models.CharField(max_length=120)
+    date = models.DateField()
+    hours = models.DecimalField(max_digits=4, decimal_places=1)
+    note = models.CharField(max_length=300, blank=True)
+    source = models.CharField(max_length=5, choices=Source.choices, default=Source.SELF)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    decided_by = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "service_hours"
+        ordering = ["-date", "-created_at"]
+        constraints = [
+            one_of("source", HoursSource, table="service_hours"),
+            one_of("status", HoursStatus, table="service_hours"),
+            models.CheckConstraint(condition=Q(hours__gt=0), name="service_hours_positive"),
+        ]

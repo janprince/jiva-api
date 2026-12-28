@@ -30,7 +30,7 @@ from ninja import ModelSchema, Query, Router, Schema, Status
 from ninja.errors import HttpError
 from pydantic import create_model
 
-from apps.community.models import Centre, ServiceTime
+from apps.community.models import Centre, GuidanceCategory, ServiceTime
 from apps.content.models import TeachingTopic, Campaign, CampaignImage, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, Inspiration, ShareTemplate, SiteBlock, Tag
 from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, Practice
 from apps.media.models import MediaAsset
@@ -338,6 +338,9 @@ editable("/centres", Centre, perms=(Perm.CENTRES,), search=("name", "city"), ord
 # A centre's regular weekly sittings, shown on its page in the app and websites.
 editable("/centre-service-times", ServiceTime, perms=(Perm.CENTRES,), filters={"centre_id": "centre_id"},
          search=("title",), ordering=("centre__name", "weekday", "starts_at"), drafts_only_delete=False)
+# What guidance requests can be about, shown when writing one in the app.
+editable("/guidance-categories", GuidanceCategory, perms=(Perm.GUIDANCE,), filters={"is_active": "is_active"},
+         search=("name",), ordering=("position", "name"), drafts_only_delete=False)
 
 
 # --- Event answers ---------------------------------------------------------------------------

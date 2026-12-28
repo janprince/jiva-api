@@ -3,7 +3,9 @@ What each staff role may do. Roles are rows (`role`); their permissions are
 decided here, next to the code that checks them.
 
 A role assignment limited to a centre (a centre leader) only grants the
-people permissions, and only for people currently affiliated with that centre.
+people permissions (for people currently affiliated with that centre) and
+the groups and volunteering permissions (for that centre's groups and
+volunteer opportunities).
 """
 
 from dataclasses import dataclass, field
@@ -32,6 +34,9 @@ class Perm(StrEnum):
     INBOX = "inbox.manage"  # website forms: messages, volunteers, centre and Foundation sign-ups
     CONSULTATIONS = "consultations.manage"  # booking requests and consultations
     SERVICE_TEAM = "service.manage"  # service team, units, allowances, representatives
+    GROUPS = "groups.manage"  # app groups: requests, members, leader notes
+    VOLUNTEERING = "volunteering.manage"  # app volunteering: shifts, sign-ups, hours
+    GUIDANCE = "guidance.manage"  # reading and answering guidance requests (private letters)
 
 
 ROLE_PERMISSIONS: dict[str, set[Perm]] = {
@@ -39,15 +44,16 @@ ROLE_PERMISSIONS: dict[str, set[Perm]] = {
     "ADMINISTRATOR": {
         Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE, Perm.MEMBERSHIPS,
         Perm.EVENTS, Perm.CAMPAIGNS, Perm.CENTRES, Perm.AUDIT, Perm.PAYMENTS, Perm.SMS,
-        Perm.INBOX, Perm.CONSULTATIONS, Perm.SERVICE_TEAM,
+        Perm.INBOX, Perm.CONSULTATIONS, Perm.SERVICE_TEAM, Perm.GROUPS, Perm.VOLUNTEERING,
     },
     "SECRETARY": {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE, Perm.INBOX, Perm.CONSULTATIONS},
     "MEDIA_OPERATIONS": {Perm.LEARNING, Perm.CONTENT, Perm.EVENTS},
-    "CENTRE_LEADER": {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT},
+    "CENTRE_LEADER": {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.GROUPS, Perm.VOLUNTEERING},
 }
 
 # The only permissions a centre-limited assignment can grant.
-CENTRE_SCOPED = {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT}
+# Groups and volunteering are limited to those with the leader's centre.
+CENTRE_SCOPED = {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.GROUPS, Perm.VOLUNTEERING}
 # Roles that must be limited to a centre, and the only ones that may be.
 CENTRE_ROLES = {"CENTRE_LEADER"}
 
