@@ -40,6 +40,7 @@ API=http://localhost:8000
 7. [Payments](#7-payments)
 8. [Centres](#8-centres)
 9. [Not built yet](#9-not-built-yet)
+- [Practice and the journey](#practice-and-the-journey)
 
 ## 1. Signing up and signing in
 
@@ -1836,6 +1837,132 @@ curl -X PUT "$API/v1/centres/accra/follow" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+## Practice and the journey
+
+The practice library is open to guests; tracking and the journey are the
+signed-in person's own. Days are calendar days in the server's time zone
+(UTC, Ghana's time). Ids are UUIDs.
+
+### The practice library
+
+Sign-in optional. `GET /v1/practice/practices` lists every published practice
+in the office's order; `?category=` (`MEDITATION`, `BREATH`, `BODY`, `SLEEP`)
+and `?length=` (`short` up to 10 minutes, `medium` 11–20, `long` over 20)
+narrow it. `GET /v1/practice/practices/{slug}` is one practice.
+
+```json
+{
+  "id": "019b6a…",
+  "slug": "deep-stillness",
+  "title": "Deep Stillness",
+  "summary": "…",
+  "instructions": "Markdown",
+  "category": "MEDITATION",
+  "minutes": 30,
+  "length": "long",
+  "audience": "PROGRAM_MEMBERS",
+  "program": "INNER_SPACE",
+  "min_level": "INTERMEDIATE",
+  "is_free": false,
+  "image": "https://…/cover.jpg",
+  "guide": "Dr. Baffour Jan",
+  "languages": ["en", "tw"],
+  "steps": [{"title": "Settle", "detail": "", "start_seconds": 0}],
+  "level": {"number": 2, "title": "Going Deeper", "course": "going-deeper", "level_id": "019b…"},
+  "locked": true,
+  "audio_url": null,
+  "media": null
+}
+```
+
+- `audience`: `PUBLIC` (free, guests too), `SIGNED_IN` (anyone signed in) or
+  `PROGRAM_MEMBERS` (a current member of `program`, at `min_level` or above).
+- A practice the viewer may not open is still listed, with `locked: true`
+  and no `audio_url` or `media`. Never cache a practice's audio across
+  sign-outs.
+- `audio_url` is a link to the guided audio file (it expires after an hour
+  for members-only files); `media` also names YouTube or Vimeo media.
+- `level` is the journey level (Inner Space main course) the practice is
+  taught in, or null.
+
+### Practice home, today, calendar, streak, statistics, history
+
+Sign-in required; all `GET`.
+
+| Path | What |
+|---|---|
+| `/v1/practice/summary` | `streak_days`, `week` (Monday first: `date`, `minutes`, `count`, `done`), `week_total`, `week_days_done`, `weekly_goal`, `goal_percent`, `done_today`, `todays_practice` (one they can begin, changes daily), `practices` (the library). |
+| `/v1/practice/today` | `date`, `minutes`, `sessions` (logs, by time), `streak_days`, `week`, `week_days_done`, `week_minutes`, `weekly_goal`, `goal_met`, `goal_percent`. |
+| `/v1/practice/calendar?month=YYYY-MM` | `month`, `days` (practised days only: `date`, `minutes`, `count`), `days_practised`, `total_minutes`, `sessions`. A bad month is `422`. |
+| `/v1/practice/streak` | `current`, `longest`, `total_days`, `done_today`, `last_practised`, `milestones` (7, 21, 40, 108 days: `reached`, `reached_on`, `to_go`). |
+| `/v1/practice/stats?range=week\|month\|year` | `start`, `end`, `total_minutes`, `sessions`, `days`, `average_minutes`, `most_practised` (top 5: `practice_id`, `title`, `kind`, `count`, `minutes`), `time_of_day` (`early_morning` 4–7, `morning` 7–12, `afternoon` 12–17, `evening` 17–21, `night`), `peak_time_of_day`, `series` (bars: days of the week, weeks of the month, months of the year). |
+| `/v1/practice/history?kind=&date=YYYY-MM-DD&page=1` | `results` (30 a page, newest first), `page`, `has_next`, `months` (`{"2026-12": {days, minutes, sessions}}` for the months on the page). |
+
+A streak counts consecutive practised days ending today, or yesterday while
+today is still open. Any log keeps the day.
+
+### Log a session
+
+```bash
+curl -X POST "$API/v1/practice/logs" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"kind": "GUIDED", "practice_id": "019b6a…", "minutes": 15,
+       "started_at": "2026-12-28T06:10:00Z", "mood": "CALM", "note": ""}'
+```
+
+`201 Created`: `{"id": "019b…", "streak_days": 4, "log": {…}}`. A log is
+`{id, kind, practice_id, practice_title, practice_category, date, started_at,
+created_at, minutes, mood, note}`.
+
+- `kind`: `GUIDED` (needs `practice_id`), `TIMER` or `LOGGED` (by hand).
+  `mood`: `RESTLESS`, `TIRED`, `STEADY`, `CALM`, `CLEAR` or empty. Any case
+  is accepted; answers are upper case.
+- Without `minutes` the practice's own length is used; a timer or hand log
+  needs them (1–600). The day is `started_at`'s, else today; a start in the
+  future is `422`. A locked practice is `403`.
+- `PATCH /v1/practice/logs/{id}` with `mood` and/or `note` (an empty value
+  clears it); `DELETE` removes it (`204`). Someone else's log is `404`.
+- The note and mood are private: staff see totals only.
+
+### The weekly goal
+
+`GET /v1/practice/preferences` → `{"weekly_goal": 5}` (5 until set).
+`PATCH` with `{"weekly_goal": 1–7}`; outside that is `422`.
+
+### The journey
+
+Sign-in required. The journey is built from the Inner Space **main** courses
+in order: each course is one level. A level is `done` when all its lessons
+are completed, `locked` when the course is above the student's membership
+level (staff raise levels, e.g. after an access request), `current` for the
+first other one and `open` for the rest.
+
+- `GET /v1/journey`: `has_journey`, `reason` (`no_enrolment` without a
+  current Inner Space membership, `no_curriculum` without main courses),
+  `program_title`, `level_number`, `level_count`, `current_level_id`,
+  `percent` (lessons done across the journey) and `levels` (`id` = the
+  course id, `number`, `title`, `summary`, `state`, `percent`,
+  `lessons_done`, `lessons_total`, `started_at`, `completed_at`).
+- `GET /v1/journey/levels/{id}`: the level plus `description`, `course` (its
+  slug: open lessons at `/v1/learning/courses/{course}/lessons/{slug}`),
+  `requirements` (lessons only for now), `lessons` (course outline rows; locked
+  ones without playable ids), `practices`, `next_lesson`, `primary_action`
+  (`start`, `continue`, `review`, or null when locked) and, when locked,
+  `unlock` (`after_level`, `after_title`, `after_level_id`, `lessons_left`,
+  `min_level`). An id that is not a journey level is `404`.
+- `GET /v1/journey/completed`: `results` (done levels with `days_taken` and
+  `practice_days` between start and finish) and `next` (the level they are on).
+- `GET /v1/journey/progress`: `enrolment` (the Inner Space membership:
+  `program_title`, `status` `active`/`paused`/`expired`/`ended`,
+  `enrolled_at`, `expires_at`, `level`; null without one), the current level,
+  `percent`, `lessons_done`, `lessons_total`, `practice_days`, `streak_days`,
+  `completed_levels`.
+
+Staff: practices (with category, minutes, guide, languages, steps, audience,
+program, min_level, cover, position) are edited at `/v1/staff/practices`;
+`GET /v1/staff/people/{id}/practice` shows a person's practice totals
+(`memberships.manage`), never moods or notes.
+
 ## 9. Not built yet
 
 | What | Notes |
@@ -1843,6 +1970,7 @@ curl -X PUT "$API/v1/centres/accra/follow" \
 | Sign in with Apple | Planned (Google is built, above). |
 | Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
 | Push notifications, device registration | Planned. |
+| Journey extras | "Notify me when a level opens", practice-day and reflection requirements, level completion records and level certificates are not built. |
 | Account deletion | Planned (needed for the app stores). |
 | Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |

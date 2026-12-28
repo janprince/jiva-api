@@ -17,6 +17,7 @@ from .messaging import router as messaging_router
 from .office import router as office_router
 from .payments import router as payments_router
 from .people import router as people_router
+from .practice_activity import router as practice_activity_router
 from .profile_changes import router as profile_changes_router
 from .publishing import router as publishing_router
 from .team import router as team_router
@@ -40,3 +41,4 @@ router.add_router("", uploads_router)
 router.add_router("", insights_router)
 router.add_router("", video_router)
 router.add_router("", editors_router)
+router.add_router("", practice_activity_router)
