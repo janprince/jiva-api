@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from apps.community.models import Centre
 from apps.content.models import TeachingFormat, TeachingTopic
+from apps.media.teaching import import_topics
 from apps.identity.models import Account
 from apps.office import consultations as booking
 from apps.office.models import (
@@ -51,6 +52,7 @@ def run(src, ctx: Run) -> None:
     representatives(src, ctx)
     resources(src, ctx)
     teaching_topics(src, ctx)
+    import_topics()
 
 
 def _stamp(obj, created_at) -> None:

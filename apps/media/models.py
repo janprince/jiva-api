@@ -10,8 +10,64 @@ to someone allowed to watch it; see apps/learning/services.py.
 
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
+from django.core.validators import URLValidator
 
 from apps.core.models import Model, one_of
+
+
+class VideoStage(models.TextChoices):
+    PLANNED = "PLANNED", "Planned"
+    SHOT = "SHOT", "Shot"
+    EDITING = "EDITING", "Editing"
+    EDITED = "EDITED", "Edited"
+    READY = "READY", "Ready to publish"
+    PUBLISHED = "PUBLISHED", "Published"
+
+
+class OptionKind(models.TextChoices):
+    TYPE = "TYPE", "Video type"
+    LANGUAGE = "LANGUAGE", "Language"
+
+
+class VideoOption(Model):
+    kind = models.CharField(max_length=10, choices=OptionKind.choices)
+    name = models.CharField(max_length=60)
+
+    class Meta:
+        db_table = "video_option"
+        ordering = ["name"]
+        constraints = [
+            one_of("kind", OptionKind, table="video_option"),
+            models.UniqueConstraint(Lower("name"), "kind", name="video_option_unique_name"),
+        ]
+
+
+class ProductionVideo(Model):
+    """One main video, including ideas before filming. Private to the office."""
+
+    title = models.CharField(max_length=255)
+    stage = models.CharField(max_length=12, choices=VideoStage.choices, default=VideoStage.PLANNED)
+    video_type = models.CharField(max_length=60, blank=True)
+    languages = models.JSONField(default=list, blank=True)
+    editor = models.ForeignKey("identity.Account", null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name="editing_videos")
+    notes = models.TextField(blank=True)
+    footage_url = models.URLField(max_length=2048, blank=True, validators=[URLValidator(schemes=["http", "https"])])
+    cut_url = models.URLField(max_length=2048, blank=True, validators=[URLValidator(schemes=["http", "https"])])
+    published_url = models.URLField(max_length=2048, blank=True, validators=[URLValidator(schemes=["http", "https"])])
+    reviewed_by = models.ForeignKey("identity.Account", null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="reviewed_videos")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    check_stage = models.BooleanField(default=False)
+    archived = models.BooleanField(default=False)
+    source_topic = models.OneToOneField("content.TeachingTopic", null=True, blank=True,
+                                       on_delete=models.SET_NULL, related_name="production_video")
+
+    class Meta:
+        db_table = "production_video"
+        ordering = ["-updated_at", "-id"]
+        constraints = [one_of("stage", VideoStage, table="production_video")]
 
 
 class MediaKind(models.TextChoices):
