@@ -12,6 +12,10 @@ from .centres import router as centres_router
 from .content import campaigns_router, events_router, inspirations_router
 from .forms import router as forms_router
 from .content import router as content_router
+from .engagement import (
+    announcements_router, devices_router, event_extras_router, notifications_router, reminders_router, saved_router,
+    search_router,
+)
 from .learning import router as learning_router
 from .me import router as me_router
 from .payments import router as payments_router
@@ -37,10 +41,17 @@ api.add_router("/me", me_router, auth=bearer_auth)
 api.add_router("/learning", learning_router)
 api.add_router("/content", content_router)
 api.add_router("/events", events_router)
+api.add_router("/events", event_extras_router)
 api.add_router("/campaigns", campaigns_router)
 api.add_router("/inspirations", inspirations_router)
 api.add_router("/centres", centres_router)
 api.add_router("/payments", payments_router)
+api.add_router("/announcements", announcements_router)
+api.add_router("/notifications", notifications_router)
+api.add_router("/devices", devices_router)
+api.add_router("/saved", saved_router)
+api.add_router("/reminders", reminders_router)
+api.add_router("/search", search_router)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)
 

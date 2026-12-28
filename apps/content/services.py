@@ -211,8 +211,11 @@ def primary_media(item: ContentItem):
 
 
 def announcements(viewer: Viewer) -> list[ContentItem]:
-    """Live announcements the viewer may open and has not dismissed."""
-    qs = live_items().filter(type=ContentItem.Type.ANNOUNCEMENT).order_by("-published_at")
+    """Live announcements the viewer may open and has not dismissed. One
+    meant for a centre (apps/engagement) shows only to people of that centre."""
+    from apps.engagement.services import centre_rule  # engagement builds on content
+
+    qs = live_items().filter(type=ContentItem.Type.ANNOUNCEMENT).filter(centre_rule(viewer)).order_by("-published_at")
     if viewer.account is not None:
         dismissed = Dismissal.objects.filter(account=viewer.account).values("content_item_id")
         qs = qs.exclude(id__in=dismissed)

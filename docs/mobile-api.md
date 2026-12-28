@@ -39,6 +39,7 @@ API=http://localhost:8000
 6. [Campaigns](#6-campaigns)
 7. [Payments](#7-payments)
 8. [Centres](#8-centres)
+- [Engagement: announcements, inbox, saved, search](#engagement-announcements-inbox-saved-search)
 9. [Not built yet](#9-not-built-yet)
 
 ## 1. Signing up and signing in
@@ -1836,13 +1837,198 @@ curl -X PUT "$API/v1/centres/accra/follow" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+## Engagement: announcements, inbox, saved, search
+
+Announcements are content items of type `ANNOUNCEMENT` (the same ones `GET /v1/content/announcements` lists for
+the home and the websites), with the app's extras: a centre that narrows who sees them, a pin, and read dots.
+Ids are UUIDs. Lists page by `offset` and `limit`; `next_offset` is null at the end.
+
+### Announcements
+
+Sign-in optional (a guest sees those for everyone, with no unread dots). `?audience=` is the app's chip:
+`everyone`, `members`, `students` or `centre` (anything else lists them all); `?pinned=true` only those pinned now.
+Pinned now first, then newest first. Someone sees an announcement when they may open it (its visibility and
+program) and, when it names a centre, only if they currently belong to that centre.
+
+```bash
+curl "$API/v1/announcements?audience=members&limit=20" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "items": [
+    {
+      "id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e",
+      "channel": "FOUNDATION",
+      "slug": "retreat-dates",
+      "title": "Retreat dates",
+      "summary": "The retreat moves to March.",
+      "body": "The retreat moves to **March**…",
+      "audience": "members",
+      "visibility": "SIGNED_IN",
+      "program": null,
+      "centre": {"id": "019b…", "slug": "accra", "name": "Accra Centre"},
+      "image": "https://images.example.org/…",
+      "link_url": null,
+      "link_label": null,
+      "pinned": true,
+      "pinned_until": "2027-02-01T00:00:00Z",
+      "is_read": false,
+      "published_at": "2027-01-04T09:00:00Z"
+    }
+  ],
+  "count": 1,
+  "next_offset": null
+}
+```
+
+`audience` is `public`, `members` or `students` (Inner Space). `summary` is the authored one, else the start of
+the text. `GET /v1/announcements/{id}` answers one (404 for anything the reader may not see).
+`POST /v1/announcements/{id}/read` clears one dot (`204`); `POST /v1/announcements/read-all` clears every dot the
+reader can see now and answers `{"marked": 3}`. Both need sign-in.
+
+### The inbox
+
+Sign-in required. Newest first; `?unread=true` only unread ones.
+
+```bash
+curl "$API/v1/notifications?limit=20" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "019b…",
+      "title": "Retreat dates",
+      "body": "The retreat moves to March.",
+      "data": {"type": "announcement", "id": "019b5a10-…", "route": "/announcements/019b5a10-…"},
+      "is_read": false,
+      "created_at": "2027-01-04T09:00:00Z"
+    }
+  ],
+  "count": 1,
+  "next_offset": null
+}
+```
+
+`data.type` is one of `announcement` (`id`), `event_reminder` (`event_id`) or `message` (no screen of its own;
+open the notification's own page). Build the destination from the type and ids; don't follow `route` blindly.
+
+| Call | What it does |
+|---|---|
+| `GET /v1/notifications/unread-count` | `{"unread_count": 2}` for the bell. |
+| `GET /v1/notifications/{id}` | One of mine (404 otherwise). |
+| `POST /v1/notifications/{id}/read` | `{"updated": 1}` (0 when it was already read). |
+| `POST /v1/notifications/read-all` | `{"marked": 2, "ids": […]}`: keep the ids for Undo. |
+| `POST /v1/notifications/mark-unread` `{"ids": […]}` | The Undo. Only my own; at most 500. |
+| `DELETE /v1/notifications/{id}` | `204`. |
+
+### What I want pushed
+
+Sign-in required. `GET /v1/notifications/preferences`; `PATCH` changes only the fields sent and answers all of
+them. Topics decide pushes; the inbox keeps everything.
+
+```json
+{"announcements": true, "replies": true, "reminders": true, "daily_inspiration": false, "giving": false,
+ "sms_bookings": true, "email": false, "quiet_hours_enabled": true, "quiet_start": "22:00", "quiet_end": "06:00"}
+```
+
+### Register the phone for pushes
+
+Sign-in optional: a guest's phone gets announcements for everyone; signed in, the phone gets that person's pushes
+too. The token goes in the body, never in a URL. `registration_key` is the app's own random id for the install:
+a new token from the same install replaces the old one.
+
+```bash
+curl -X POST "$API/v1/devices" -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"token": "<fcm token>", "platform": "android", "registration_key": "8f1c…", "locale": "en-GH",
+       "timezone": "Africa/Accra", "permission_status": "granted"}'
+```
+
+`200 {"registered": true}`. `platform` is `IOS` or `ANDROID`, any case (422 otherwise). On sign-out:
+`POST /v1/devices/unregister {"registration_key": "8f1c…"}` → `204`.
+
+Pushes are not sent from development or production until Firebase is set up; the inbox works regardless.
+
+### Saved things
+
+Sign-in required. Save a teaching (content item, by id), an inspiration, event, course or practice (by id or
+slug). `PUT` saves, `DELETE` unsaves; both answer `{"kind": "event", "id": "…", "saved": true}` and are safe to
+repeat. 404 for something not shown; 422 for another kind.
+
+```bash
+curl -X PUT "$API/v1/saved/event/new-year-retreat" -H "Authorization: Bearer $TOKEN"
+curl "$API/v1/saved?kind=event" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "counts": {"teaching": 3, "inspiration": 1, "event": 1, "course": 0, "practice": 0},
+  "total": 5,
+  "items": [
+    {"kind": "event", "id": "019b…", "saved_at": "2027-01-04T09:00:00Z", "title": "New Year retreat",
+     "image": null, "duration_sec": 7200, "item": null, "inspiration": null,
+     "event": {"…": "as in GET /v1/events"}, "course": null, "practice": null}
+  ]
+}
+```
+
+Newest first; things taken down are left out. Exactly one of `item` (a feed card, never the body), `inspiration`,
+`event`, `course` (`slug`, `title`, `subtitle`, `program`, `cover_image`, `locked`) or `practice` (`slug`, `title`,
+`summary`, `duration_sec`, `locked`) is set, by `kind`. `counts` counts every kind whatever `?kind=` asks for.
+
+### Remind me before an event
+
+Sign-in required. `PUT /v1/events/{id or slug}/reminder` asks for a push about 30 minutes before it starts
+(409 for a cancelled event); `DELETE` takes it back. Both answer `{"saved": false, "reminder": true}`, as does
+`GET /v1/events/{id or slug}/mine` (have I saved it, asked to be reminded). `GET /v1/reminders` lists my upcoming
+reminded events: `[{"event_id": "…", "starts_at": "…", "title": "…"}]`. Reminders arrive in the inbox as
+`event_reminder`.
+
+### Search
+
+Sign-in optional. `GET /v1/search?q=stillness` (two characters or more) searches teachings and courses, practices,
+upcoming events, centres and announcements, up to ten of each. `&kind=` narrows to `teachings`, `practices`,
+`events`, `centres` or `announcements`; a `kind` with no `q` lists that kind (up to 30).
+
+```json
+{
+  "query": "stillness",
+  "total": 2,
+  "results": [
+    {"kind": "video", "id": "019b…", "slug": "on-stillness", "channel": "MASTER", "title": "On stillness",
+     "subtitle": "", "description": "A short talk.", "thumbnail": "https://…", "duration_sec": 900,
+     "date": "2026-11-02", "audience": "public", "locked": false},
+    {"kind": "course", "id": "019b…", "slug": "foundations", "channel": null, "title": "Foundations",
+     "subtitle": "", "description": "…", "thumbnail": null, "duration_sec": null, "date": null,
+     "audience": "students", "locked": true}
+  ]
+}
+```
+
+`kind` is `video`, `audio`, `written`, `course`, `practice`, `event` (with `date` its start), `centre` or
+`announcement`. Locked things are listed with their summary only. `GET /v1/search/popular` answers the five most
+searched words of the last 60 days: `{"results": ["peace", "stillness"]}`.
+
+### For staff
+
+Write the announcement as a content item (`/v1/staff/content-items`, type `ANNOUNCEMENT`; its visibility and
+program are the audience). Its centre and pin are `/v1/staff/announcement-settings` (`content_item_id`,
+`centre_id`, `pinned`, `pinned_until`). `POST /v1/staff/announcements/{id}/send` sends it once (content.manage):
+into the inbox of everyone it is for and to their phones, or, for everyone with no centre, to every phone without
+inbox entries; 409 when it is not published or was already sent (clear `sent_at` in its settings to send again).
+`GET /v1/staff/people/{id}/devices` lists a person's phones (people.view), without tokens.
+
 ## 9. Not built yet
 
 | What | Notes |
 |---|---|
 | Sign in with Apple | Planned (Google is built, above). |
 | Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
-| Push notifications, device registration | Planned. |
+| Sending pushes to phones | Devices register and the inbox works; pushes are sent once Firebase is set up. |
 | Account deletion | Planned (needed for the app stores). |
 | Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
