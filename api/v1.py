@@ -12,6 +12,7 @@ from .app import public_router as app_public_router
 from .app import router as app_router
 from .auth import router as auth_router
 from .centres import router as centres_router
+from .consultations import router as consultations_router
 from .content import campaigns_router, events_router, inspirations_router
 from .forms import router as forms_router
 from .giving import router as giving_router
@@ -31,6 +32,7 @@ from .music import router as music_router
 from .progress import router as progress_router
 from .payments import router as payments_router
 from .practice import journey_router, router as practice_router
+from .programmes import registrations_router, router as programmes_router
 from .security import bearer_auth
 from .shop import router as shop_router
 from .staff import router as staff_router
@@ -57,6 +59,7 @@ api.add_router("/me", me_router, auth=bearer_auth)
 api.add_router("/me", account_router, auth=bearer_auth)
 api.add_router("/app", app_router)
 api.add_router("/support", support_router)
+api.add_router("/me/consultations", consultations_router, auth=bearer_auth)
 api.add_router("/learning", learning_router)
 api.add_router("/practice", practice_router)
 api.add_router("/journey", journey_router)
@@ -85,6 +88,8 @@ api.add_router("/groups", groups_router, auth=bearer_auth)
 api.add_router("/guidance", guidance_router, auth=bearer_auth)
 api.add_router("/testimonies", testimonies_router)
 api.add_router("/volunteer", volunteering_router, auth=bearer_auth)
+api.add_router("/programmes", programmes_router)
+api.add_router("/registrations", registrations_router)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)
 api.add_router("", app_public_router, auth=None)

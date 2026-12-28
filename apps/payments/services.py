@@ -177,11 +177,14 @@ def create_order(
     email: str = "",
     donor: Donor | None = None,
     buyer: Buyer | None = None,
+    registration=None,
 ) -> Order:
     """An online order, waiting for checkout. Membership prices come from
     `price`; gift amounts from the giver, within limits. A guest buying a
     membership gives `buyer`; read the one-time checkout key from
-    `order.checkout_key` straight after (only its hash is stored)."""
+    `order.checkout_key` straight after (only its hash is stored). A
+    programme registration (`registration`) is charged the total its rules
+    priced on the server (apps.programmes.services.quote)."""
     provider = provider_for(currency)
     order = Order(reference=new_reference(), person=person, purpose=purpose, currency=currency, provider=provider)
 
@@ -208,6 +211,12 @@ def create_order(
         order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.FOUNDATION
     elif purpose == Purpose.OFFERING:
         order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.DR_JAN
+    elif purpose == Purpose.PROGRAMME and registration is not None:
+        if registration.person_id != getattr(person, "pk", None) or registration.currency != currency:
+            raise CheckoutRefused("This registration is not yours to pay")
+        if registration.amount_minor <= 0:
+            raise CheckoutRefused("There is nothing to pay")
+        order.amount_minor, order.recipient = registration.amount_minor, Recipient.FOUNDATION
     else:
         raise CheckoutRefused(f"{purpose} payments are not offered online")
 
@@ -375,6 +384,11 @@ def take_checkout_key(order: Order, key: str) -> Account | None:
 def _fulfil(order: Order, txn: Transaction, actor: Account | None, terms: Terms | None = None) -> None:
     for handler in _ON_PAID.get(order.purpose, ()):
         handler(order, txn)  # inside confirm's transaction: a failure undoes the whole confirmation
+    if order.purpose == Purpose.PROGRAMME:
+        from apps.programmes import services as programmes
+
+        programmes.paid(order, txn)
+        return
     if order.purpose != Purpose.MEMBERSHIP or order.person is None:
         return  # gifts give nothing but thanks
     if terms:

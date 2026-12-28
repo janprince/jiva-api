@@ -127,7 +127,8 @@ def test_counts_and_order(client, staff):
     for days, status in ((0, "SCHEDULED"), (5, "SCHEDULED"), (-2, "SCHEDULED"), (-9, "DONE"), (-3, "DONE")):
         Consultation.objects.create(person=person, status=status, mode="ONSITE", scheduled_for=today + timedelta(days=days))
     counts = client.get(f"{URL}/consultations/counts", **h(secretary)).json()
-    assert counts == {"requested": 1, "today": 1, "upcoming": 2, "overdue": 1, "done": 2, "cancelled": 0}
+    assert counts == {"requested": 1, "today": 1, "upcoming": 2, "overdue": 1, "done": 2, "cancelled": 0,
+                      "needs_office": 0, "proposed": 0}
     done = client.get(f"{URL}/consultations?status=DONE", **h(secretary)).json()["items"]
     assert [c["scheduled_for"] for c in done] == [(today - timedelta(days=d)).isoformat() for d in (3, 9)]
     assert client.get(f"{URL}/consultations/counts", **h(staff("MEDIA_OPERATIONS"))).status_code == 403

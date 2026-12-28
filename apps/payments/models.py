@@ -91,6 +91,7 @@ class Purpose(models.TextChoices):
     OFFERING = "OFFERING", "Personal offering to Dr. Jan"
     EVENT = "EVENT", "Event"
     SHOP = "SHOP", "Shop purchase"  # apps/shop: priced by the shop, never a gift
+    PROGRAMME = "PROGRAMME", "Programme registration"
 
 
 class OrderStatus(models.TextChoices):

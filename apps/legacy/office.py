@@ -178,7 +178,8 @@ def booking_requests(src, ctx: Run) -> None:
                       heard_from=clean.choice(row.get("heard_from"), HeardFrom.values),
                       heard_detail=clean.text(row.get("heard_detail"))[:255], note=(row.get("note") or "").strip(),
                       submitted=_form(row), created_person=bool(row.get("created_contact")),
-                      requested_at=row.get("created_at"), handled_by=_staff(ctx, row.get("handled_by_id")))
+                      requested_at=row.get("created_at"), source=Consultation.Source.FORM,
+                      handled_by=_staff(ctx, row.get("handled_by_id")))
         booked = ctx.get("consultations_consultation", row["consultation_id"], Consultation) \
             if row.get("consultation_id") else None
         if status == "booked" and booked and not booked.requested_at:
