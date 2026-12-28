@@ -15,6 +15,10 @@ from .centres import router as centres_router
 from .content import campaigns_router, events_router, inspirations_router
 from .forms import router as forms_router
 from .giving import router as giving_router
+from .groups import router as groups_router
+from .guidance import router as guidance_router
+from .testimonies import router as testimonies_router
+from .volunteering import router as volunteering_router
 from .content import router as content_router
 from .engagement import (
     announcements_router, devices_router, event_extras_router, notifications_router, reminders_router, saved_router,
@@ -77,6 +81,10 @@ api.add_router("/devices", devices_router)
 api.add_router("/saved", saved_router)
 api.add_router("/reminders", reminders_router)
 api.add_router("/search", search_router)
+api.add_router("/groups", groups_router, auth=bearer_auth)
+api.add_router("/guidance", guidance_router, auth=bearer_auth)
+api.add_router("/testimonies", testimonies_router)
+api.add_router("/volunteer", volunteering_router, auth=bearer_auth)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)
 api.add_router("", app_public_router, auth=None)

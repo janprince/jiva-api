@@ -190,18 +190,44 @@ class Subscription(Model):
         ]
 
 
+class VolunteerCategory(models.TextChoices):
+    RETREAT = "RETREAT", "Retreat"
+    FARM = "FARM", "Farm"
+    CENTRE = "CENTRE", "Centre"
+    ONLINE = "ONLINE", "Online"
+
+
 class VolunteerOpportunity(Model):
+    """A way to serve, on the website and (with dated shifts, see
+    apps/service) in the app."""
+
+    Category = VolunteerCategory
+
     title = models.CharField(max_length=255)
     description = models.TextField()
     location = models.CharField(max_length=255, blank=True)
     commitment = models.CharField(max_length=255, blank=True, help_text="e.g. 2 hours a week.")
     skills = models.JSONField(default=list, blank=True)
     is_active = models.BooleanField(default=True)
+    # The app (shifts, sign-ups and hours live in apps/service).
+    category = models.CharField(max_length=10, choices=Category.choices, default=Category.CENTRE)
+    centre = models.ForeignKey(Centre, on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name="volunteer_opportunities",
+                               help_text="Its centre's leaders manage its shifts and sign-ups.")
+    image = models.ForeignKey("media.MediaAsset", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    show_in_app = models.BooleanField(default=True, help_text="List it in the app (people sign up for shifts).")
+    needs_approval = models.BooleanField(default=False, help_text="A coordinator confirms each sign-up.")
+    min_age = models.PositiveSmallIntegerField(null=True, blank=True)
+    bring = models.JSONField(default=list, blank=True, help_text='What to bring, e.g. ["Hat", "Water bottle"].')
+    coordinator_name = models.CharField(max_length=120, blank=True)
+    coordinator_role = models.CharField(max_length=120, blank=True)
+    coordinator_phone = models.CharField(max_length=40, blank=True, help_text="Shown to confirmed volunteers only.")
     legacy_id = models.CharField(max_length=64, null=True, blank=True, unique=True)
 
     class Meta:
         db_table = "volunteer_opportunity"
         ordering = ["-created_at"]
+        constraints = [one_of("category", VolunteerCategory, table="volunteer_opportunity")]
 
 
 class ResourceCategory(models.TextChoices):

@@ -11,6 +11,8 @@ from .consultations import router as consultations_router
 from .editors import router as editors_router
 from .giving import router as giving_router
 from .engagement import router as engagement_router
+from .groups import router as groups_router
+from .guidance import router as guidance_router
 from .inbox import router as inbox_router
 from .live import router as live_router
 from .insights import router as insights_router
@@ -27,7 +29,9 @@ from .profile_changes import router as profile_changes_router
 from .publishing import router as publishing_router
 from . import library  # noqa: F401  (registers music, wallpapers and the media kit on publishing)
 from .team import router as team_router
+from .testimonies import router as testimonies_router
 from .video import router as video_router
+from .volunteering import router as volunteering_router
 
 router = Router(auth=staff_auth)
 router.add_router("", team_router)
@@ -53,3 +57,7 @@ router.add_router("", support_router)
 router.add_router("", giving_router)
 router.add_router("", shop_router)
 router.add_router("", engagement_router)
+router.add_router("", groups_router)
+router.add_router("", guidance_router)
+router.add_router("", testimonies_router)
+router.add_router("", volunteering_router)

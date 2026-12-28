@@ -42,13 +42,14 @@ API=http://localhost:8000
 9. [Practice and the journey](#9-practice-and-the-journey)
 10. [Live streams and online sessions](#10-live-streams-and-online-sessions)
 11. [Giving](#11-giving)
-12. [Engagement: announcements, inbox, saved, search](#12-engagement-announcements-inbox-saved-search)
-13. [App start-up, help and legal](#13-app-start-up-help-and-legal)
-14. [The shop (JCF Organic)](#14-the-shop-jcf-organic)
-15. [Not built yet](#15-not-built-yet)
-16. [My learning](#16-my-learning)
-17. [Music & chants](#17-music--chants)
-18. [Wallpapers and the media kit](#18-wallpapers-and-the-media-kit)
+12. [Community: groups, guidance, testimonies, volunteering](#12-community-groups-guidance-testimonies-volunteering)
+13. [Engagement: announcements, inbox, saved, search](#13-engagement-announcements-inbox-saved-search)
+14. [App start-up, help and legal](#14-app-start-up-help-and-legal)
+15. [The shop (JCF Organic)](#15-the-shop-jcf-organic)
+16. [Not built yet](#16-not-built-yet)
+17. [My learning](#17-my-learning)
+18. [Music & chants](#18-music--chants)
+19. [Wallpapers and the media kit](#19-wallpapers-and-the-media-kit)
 
 ## 1. Signing up and signing in
 
@@ -2170,6 +2171,92 @@ Monthly gifts after the first are not charged automatically yet (`charged_automa
 curl -X POST "$API/v1/giving/gifts" \
   -H "Content-Type: application/json" \
   -d '{"amount_minor": 20000, "cause_id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "name": "Kofi Asante", "email": "kofi@example.com", "is_anonymous": false, "return_url": "jiva://payments/return"}'
+## 12. Community: groups, guidance, testimonies, volunteering
+
+Sign-in required, except reading published testimonies. Refusals the app
+shows a message for are `422` with a `code`:
+
+```json
+{"detail": [{"field": null, "message": "This group is full.", "code": "full"}]}
+```
+
+Someone else's request, testimony or shift answers `404`. Nothing here sends
+a notification yet (push is planned); the app shows each status when opened.
+
+### Groups
+
+`GET /v1/groups?kind=STUDY&q=` lists active groups by name (`kind`: `STUDY`,
+`SERVICE`, `MUSIC`, `PRAYER`, `OTHER`), each with the caller's own status.
+`GET /v1/groups/mine` gives `{"groups": [...], "requests": [...]}`: groups
+I belong to, and requests waiting or declined.
+
+```bash
+curl -X GET "$API/v1/groups/019b6a00-…" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "id": "019b6a00-…",
+  "name": "Morning study",
+  "description": "",
+  "kind": "STUDY",
+  "image": null,
+  "centre": {"id": "019b5a10-…", "name": "Accra Centre"},
+  "is_online": false,
+  "location": "Library room",
+  "meeting_weekday": 6,
+  "meeting_start": "09:00",
+  "meeting_end": "10:30",
+  "meeting_note": "",
+  "next_meeting": "2027-01-02T09:00:00Z",
+  "next_meeting_end": "2027-01-02T10:30:00Z",
+  "leader_name": "Kofi Mensah",
+  "capacity": 12,
+  "member_count": 11,
+  "places_left": 1,
+  "is_full": false,
+  "my_status": "APPROVED",
+  "my_request": {"status": "APPROVED", "message": "I'd love to", "requested_at": "2026-12-20T10:00:00Z",
+                 "decided_at": "2026-12-21T08:00:00Z", "decision_note": ""},
+  "watching": false,
+  "member_since": "2026-12-21T08:00:00Z",
+  "whatsapp_link": "https://chat.whatsapp.com/…",
+  "latest_note": {"body": "Bring your books", "author_name": "Kofi Mensah", "created_at": "2026-12-22T18:00:00Z"},
+  "similar": []
+}
+```
+
+- `whatsapp_link`, `latest_note` and the member list are for members only;
+  `similar` (up to three open groups of the same kind) is for everyone else.
+- `POST /v1/groups/{id}/join` with `{"message": "…"}` (255 characters kept)
+  asks to join: `201` with the group, `my_status: "PENDING"`. Codes:
+  `already_member`, `already_requested`, `full`. After a decline, asking
+  again makes a fresh request.
+- `DELETE /v1/groups/{id}/join` withdraws a waiting request (`not_waiting`).
+- `POST /v1/groups/{id}/leave` leaves (`not_member`); they may ask again.
+- `PUT` / `DELETE /v1/groups/{id}/watch`: "tell me when a place opens" on a
+  full group. It ends when they ask to join or a place opens.
+- `GET /v1/groups/{id}/members`: `[{"first_name", "hidden", "centre",
+  "is_you"}]`. Someone who switched off `show_name_in_groups` comes with
+  `first_name: ""` and `hidden: true`.
+
+### Guidance and prayer requests
+
+Private letters to the master; only the writer and the guidance team read
+them. Replies come signed as the master's (`author: "MASTER"`).
+
+`GET /v1/guidance/options` gives the `kinds` (`GUIDANCE`, `PRAYER`), the
+`categories` (`{id, name, description}`), `title_max_length` (120),
+`body_max_length` (3000), `reply_days` (the reply time to promise) and
+`attachments_enabled` (false).
+
+```bash
+curl -X POST "$API/v1/guidance" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"kind": "PRAYER", "category_id": "019b6b00-…", "title": "My mother",
+       "body": "Please pray for her health.", "follow_up_of": null}'
 ```
 
 `201 Created`
@@ -2190,7 +2277,7 @@ curl -X POST "$API/v1/giving/gifts" \
 
 ```bash
 curl -X POST "$API/v1/giving/gifts/JIVA-3F9A1C2B7D4E5F60/verify"
-## 12. Engagement: announcements, inbox, saved, search
+## 13. Engagement: announcements, inbox, saved, search
 
 Announcements are content items of type `ANNOUNCEMENT` (the same ones `GET /v1/content/announcements` lists for
 the home and the websites), with the app's extras: a centre that narrows who sees them, a pin, and read dots.
@@ -2351,6 +2438,137 @@ curl "$API/v1/saved?kind=event" -H "Authorization: Bearer $TOKEN"
     {"kind": "event", "id": "019b…", "saved_at": "2027-01-04T09:00:00Z", "title": "New Year retreat",
      "image": null, "duration_sec": 7200, "item": null, "inspiration": null,
      "event": {"…": "as in GET /v1/events"}, "course": null, "practice": null}
+  "id": "019b6b10-…",
+  "reference": "G-2026-0001",
+  "kind": "PRAYER",
+  "category": "Family",
+  "title": "My mother",
+  "status": "SENT",
+  "created_at": "2026-12-28T09:00:00Z",
+  "updated_at": "2026-12-28T09:00:00Z",
+  "answered_at": null,
+  "unread_replies": 0,
+  "last_reply_at": null,
+  "category_id": "019b6b00-…",
+  "with_master_at": null,
+  "closed_at": null,
+  "closed_by": "",
+  "helpful": null,
+  "follow_up_of": null,
+  "follow_ups": [],
+  "messages": [
+    {"id": "019b6b11-…", "author": "MEMBER", "body": "Please pray for her health.",
+     "created_at": "2026-12-28T09:00:00Z", "read": false, "suggested_teaching": null}
+  ],
+  "can_add": true,
+  "can_withdraw": true,
+  "can_close": false,
+  "can_follow_up": false,
+  "reply_days": 14
+}
+```
+
+- Codes on sending: `bad_kind`, `title_required`, `title_too_long`,
+  `body_required`, `body_too_long`, `too_many` (five are already waiting).
+- `status`: `SENT`, `WITH_MASTER`, `ANSWERED`, `CLOSED`, `WITHDRAWN`.
+  A message's `read` says the other side has read it. A reply may carry
+  `suggested_teaching: {"slug", "title", "duration_minutes"}` (open it as a
+  teaching by its slug).
+- `GET /v1/guidance?status=open|answered|closed` gives
+  `{"counts": {"open", "answered", "closed"}, "results": [...]}` (the rows
+  without `messages`), most recently active first.
+- `POST /v1/guidance/{id}/read` marks the replies read (`{"marked": 1}`).
+- `POST /v1/guidance/{id}/messages` with `{"body"}` adds to an open request
+  (`closed` once answered: ask a follow-up with `follow_up_of`).
+- `POST /v1/guidance/{id}/withdraw` until a reply arrives (`not_open`).
+- `POST /v1/guidance/{id}/close` with `{"helpful": true}` (optional):
+  "Thank you, close", for an answered request (`not_answered`).
+- `POST /v1/guidance/{id}/helpful` with `{"helpful": false}` answers "was it
+  helpful" later.
+
+### Testimonies
+
+`GET /v1/testimonies?theme=PEACE&page=1` (sign-in optional) gives
+`{"results": [...], "next_page": 2}`, newest first, 30 a page. Themes:
+`PEACE`, `PRACTICE`, `FAMILY`, `GRATITUDE`, `OTHER`. `GET /v1/testimonies/{id}`
+gives one.
+
+```json
+{
+  "id": "019b6c00-…",
+  "title": "Peace at last",
+  "body": "Meditation gave me peace.",
+  "theme": "PEACE",
+  "author_name": "Ama O.",
+  "anonymous": false,
+  "centre": "Accra Centre",
+  "published_at": "2026-12-28T10:00:00Z",
+  "health_note": false
+}
+```
+
+An anonymous testimony has `author_name: null`. Show "A personal experience,
+not medical advice" when `health_note` is true.
+
+```bash
+curl -X POST "$API/v1/testimonies" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title": "Peace at last", "body": "Meditation gave me peace every day.",
+       "theme": "PEACE", "name_display": "SHORT", "website_consent": false, "consent": true}'
+```
+
+`201 Created` with the writer's view: the fields above plus `status`
+(`SUBMITTED`, `IN_REVIEW`, `CHANGES_SUGGESTED`, `PUBLISHED`, `DECLINED`,
+`WITHDRAWN`), `name_display`, `website_consent`, `submitted_at`,
+`suggested_body` and `editor_note` (while an edit waits for them),
+`decline_reason`, `can_withdraw`.
+
+- `name_display`: `SHORT` ("Ama O."), `FULL` or `ANONYMOUS` ("A member").
+  Left out, the person's `show_name_on_testimonies` switch decides (`SHORT`
+  when on, `ANONYMOUS` when off). Codes: `consent_required` (send
+  `consent: true`), `bad_title` (1–120 characters), `bad_body` (20–2000),
+  `bad_name`.
+- `GET /v1/testimonies/mine` lists mine (every status);
+  `GET /v1/testimonies/mine/{id}` gives one.
+- An editor may suggest a shorter version (`CHANGES_SUGGESTED`): it goes live
+  only with `POST /v1/testimonies/mine/{id}/approve-edit`;
+  `POST …/keep-original` sends it back to the editor (`no_suggestion` when
+  there is none).
+- `POST /v1/testimonies/mine/{id}/withdraw` at any time, also after
+  publishing (`closed` once declined).
+
+### Volunteering
+
+`GET /v1/volunteer` is the home: `{"year": 2026, "year_hours": "12.5",
+"next_shift": <my next sign-up or null>, "soon": [up to three opportunities
+needing help in the next 30 days]}`. Hours are decimal strings.
+
+`GET /v1/volunteer/opportunities?category=FARM` (`RETREAT`, `FARM`, `CENTRE`,
+`ONLINE`); `GET /v1/volunteer/opportunities/{id}` adds its upcoming `shifts`.
+
+```json
+{
+  "id": "019b6d00-…",
+  "title": "Farm day",
+  "description": "Help on the farm",
+  "category": "FARM",
+  "location": "Aburi",
+  "commitment": "A morning",
+  "image": null,
+  "centre": {"id": "019b5a10-…", "name": "Accra Centre"},
+  "needs_approval": true,
+  "min_age": 16,
+  "bring": ["Hat"],
+  "coordinator_name": "Yaw",
+  "coordinator_role": "Farm lead",
+  "open_shifts": 2,
+  "places_needed": 4,
+  "next_shift_at": "2026-12-31T06:00:00Z",
+  "offers_transport": true,
+  "shifts": [
+    {"id": "019b6d01-…", "starts_at": "2026-12-31T06:00:00Z", "ends_at": "2026-12-31T09:00:00Z",
+     "capacity": 4, "places_left": 4, "is_full": false, "note": "", "meeting_point": "Gate",
+     "transport_note": "Bus at 6", "my_signup": null}
   ]
 }
 ```
@@ -2479,6 +2697,13 @@ hides that message's author from this person's chat in every stream (`204`).
 first, or `?when=past`; `?kind=QA|MEETING|STUDY_CIRCLE`. `platform` names
 where it happens (`jcf_live` in the app, or `zoom`, `meet`, `jitsi`, `teams`,
 `whereby`, `other` from the link's address) without giving the link.
+```bash
+curl -X POST "$API/v1/volunteer/opportunities/019b6d00-…/signup" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"shift_ids": ["019b6d01-…"], "needs_transport": true}'
+```
+
+`201 Created` with a list of sign-ups:
 
 ```json
 [
@@ -2500,6 +2725,19 @@ where it happens (`jcf_live` in the app, or `zoom`, `meet`, `jitsi`, `teams`,
     "rsvp": {"status": "INTERESTED", "going_count": 12, "interested_count": 4},
     "access": {"allowed": true, "visibility": "SIGNED_IN", "program": null, "sign_in_required": false},
     "join": {"opens_at": "2027-01-10T16:45:00Z", "closes_at": "2027-01-10T18:00:00Z", "allowed": false, "reason": "NOT_OPEN_YET"}
+    "id": "019b6d20-…",
+    "status": "PENDING",
+    "needs_transport": true,
+    "created_at": "2026-12-28T11:00:00Z",
+    "shift": {"id": "019b6d01-…", "starts_at": "…", "ends_at": "…", "capacity": 4, "places_left": 3,
+              "is_full": false, "note": "", "meeting_point": "Gate", "transport_note": "Bus at 6",
+              "my_signup": null},
+    "opportunity": {"id": "019b6d00-…", "title": "Farm day", "category": "FARM", "location": "Aburi",
+                    "needs_approval": true, "bring": ["Hat"], "coordinator_name": "Yaw",
+                    "coordinator_role": "Farm lead", "coordinator_phone": ""},
+    "upcoming": true,
+    "can_cancel": true,
+    "hours": null
   }
 ]
 ```
@@ -2554,7 +2792,7 @@ this from the portal; every change is audited.
 | `POST /v1/staff/questions/<id>/decide` `{"action": "APPROVE" \| "HIDE" \| "ANSWERING_NOW" \| "ANSWERED", "hidden_reason", "hidden_note", "merged_into_id", "answer_text", "answer_at_sec"}` | Review, pin the one being answered, mark answered (with its time in the recording, which makes it a chapter). |
 | `GET /v1/staff/events/<id>/attendance`, `PUT .../attendance/<person id>` `{"attended": true}` | The host's attendance list (`null` clears a mark). |
 
-## 13. App start-up, help and legal
+## 14. App start-up, help and legal
 
 ### Start-up check
 
@@ -2678,7 +2916,7 @@ curl -X POST "$API/v1/giving/monthly" \
 }
 ```
 
-## 14. The shop (JCF Organic)
+## 15. The shop (JCF Organic)
 
 Anyone may browse and buy. Prices and stock are the server's: the app keeps the cart on the phone, `POST /v1/shop/quote` prices it, and `POST /v1/shop/orders` prices it again and holds the stock for 30 minutes. Send `expected_total_minor` (the total the person saw): a different total answers `409` `price_changed` with the new quote. Fresh produce is pickup only. Statuses and kinds are upper case (`DELIVERY`, `PICKUP`, `PAID`, `READY_FOR_PICKUP` …).
 
@@ -2785,7 +3023,36 @@ into the inbox of everyone it is for and to their phones, or, for everyone with 
 inbox entries; 409 when it is not published or was already sent (clear `sent_at` in its settings to send again).
 `GET /v1/staff/people/{id}/devices` lists a person's phones (people.view), without tokens.
 
-## 15. Not built yet
+- All or nothing. Codes: `no_shift`, `bad_shift`, `too_young`, `closed`
+  (cancelled or started), `already`, `full`. Waiting and confirmed sign-ups
+  both hold a place. `needs_approval` roles start `PENDING` until a
+  coordinator confirms; the coordinator's phone shows once `CONFIRMED`.
+- `GET /v1/volunteer/shifts?when=upcoming|past` lists my sign-ups;
+  `GET /v1/volunteer/shifts/{id}` gives one (the id is the sign-up's).
+  A shift staff called off shows `status: "CANCELLED"`.
+- `POST /v1/volunteer/shifts/{id}/cancel`: "I can't come" (`not_active`,
+  `started`).
+- `GET /v1/volunteer/hours?year=2026` gives `{"year", "years": [2026, 2025],
+  "results": [{"id", "title", "date", "hours": "2.5", "source": "SHIFT" or
+  "SELF", "status": "PENDING" | "CONFIRMED", "note", "area"}]}` (declined
+  entries left out). Hours from a shift are confirmed when the coordinator
+  marks it done.
+- `POST /v1/volunteer/hours` with `{"title", "date": "2026-12-27", "hours":
+  "2.5", "note", "opportunity_id"}` logs hours by hand; they count once
+  staff confirm them. Codes: `no_title`, `bad_date` (the last 90 days),
+  `bad_hours` (half hours, 0.5 to 12).
+
+### On the staff side
+
+The staff portal decides all of this under `/v1/staff` (every change
+audited): `groups` and `group-members` (Perm `groups.manage`; centre leaders
+for their centre's groups), `guidance` and `guidance-categories`
+(`guidance.manage`; the audit log never holds a title or a letter),
+`testimonies` (`content.manage`: review, suggest, publish, decline), and
+`volunteering/…` shifts, sign-ups and hours (`volunteering.manage`; centre
+leaders for their centre's opportunities). See the OpenAPI spec.
+
+## 16. Not built yet
 
 | What | Notes |
 |---|---|
@@ -2797,11 +3064,11 @@ inbox entries; 409 when it is not published or was already sent (clear `sent_at`
 | Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
 | Sending pushes to phones | Devices register and the inbox works; pushes are sent once Firebase is set up. |
 | Account deletion | Planned (needed for the app stores). |
-| Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
+| Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are guidance requests of kind `PRAYER` (section 9). |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
 | Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |
 
-## 16. My learning
+## 17. My learning
 
 Sign-in required for everything here. One place for what someone is
 learning across teachings (content items) and Inner Space course lessons.
@@ -2871,7 +3138,7 @@ curl -X GET "$API/v1/me/learning/history?limit=30" \
 completion are kept (courses still count them); a row comes back once it is
 played again.
 
-## 17. Music & chants
+## 18. Music & chants
 
 Sign-in optional; signing in adds `saved`, "Recently played" and your own
 playlists (private: anyone else gets `404`). A track or teaching you may not
@@ -2924,7 +3191,7 @@ curl -X GET "$API/v1/music/playlists/019b5a40-…" \
 }
 ```
 
-## 18. Wallpapers and the media kit
+## 19. Wallpapers and the media kit
 
 `GET /v1/wallpapers?category=COSMIC` (sign-in optional): `categories` (every
 category with a wallpaper, with counts, whatever `category` filters), `items`
