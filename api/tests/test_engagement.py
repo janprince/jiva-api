@@ -292,7 +292,8 @@ def test_save_anything_and_list_it_newest_first(client, ama):
     client.put(f"/v1/saved/event/{event.id}", **auth)  # twice is fine
 
     body = client.get("/v1/saved", **auth).json()
-    assert body["counts"] == {"teaching": 1, "inspiration": 1, "event": 1, "course": 1, "practice": 1}
+    assert body["counts"] == {"teaching": 1, "inspiration": 1, "event": 1, "course": 1, "practice": 1,
+                              "track": 0, "playlist": 0}
     assert [e["kind"] for e in body["items"]] == ["inspiration", "practice", "course", "event", "teaching"]
     by_kind = {e["kind"]: e for e in body["items"]}
     assert by_kind["teaching"]["item"]["locked"] is True

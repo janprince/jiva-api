@@ -25,6 +25,8 @@ from apps.identity.models import Account
 from apps.learning.models import Course, LessonPractice, Practice, PublishStatus
 from apps.memberships.models import Membership, Program
 from apps.memberships.services import Viewer, current_memberships
+from apps.music import services as music
+from apps.music.models import PlaylistSave, TrackSave
 
 from . import notify, push
 from .models import (
@@ -265,7 +267,7 @@ def send_due_reminders(now: datetime | None = None, lead: timedelta = REMINDER_L
 
 # --- Saved things -----------------------------------------------------------------
 
-SAVE_KINDS = ("teaching", "inspiration", "event", "course", "practice")
+SAVE_KINDS = ("teaching", "inspiration", "event", "course", "practice", "track", "playlist")
 
 
 def published_practices() -> QuerySet[Practice]:
@@ -310,6 +312,10 @@ def find_target(kind: str, identifier: str):
         return Course.objects.filter(status=PublishStatus.PUBLISHED, **by).select_related("program", "cover").first()
     if kind == "practice":
         return published_practices().filter(**by).first()
+    if kind == "track":
+        return music.live_tracks().filter(**by).first()
+    if kind == "playlist":
+        return music.curated_playlists().filter(**by).first()
     return None
 
 
@@ -320,6 +326,10 @@ def set_saved(viewer: Viewer, kind: str, target, saved: bool) -> bool:
         content.set_saved(viewer, target, saved)
     elif kind == "inspiration":
         content.set_inspiration_saved(viewer, target, saved)
+    elif kind == "track":
+        music.set_track_saved(viewer, target, saved)
+    elif kind == "playlist":
+        music.set_playlist_saved(viewer, target, saved)
     else:
         column = kind  # event, course or practice
         if saved:
@@ -352,6 +362,14 @@ def saved_rows(viewer: Viewer, limit: int = 200) -> list[tuple[str, object, date
         thing = events.get(m.event_id) or courses.get(m.course_id) or practices.get(m.practice_id)
         if thing is not None:
             rows.append((m.kind.lower(), thing, m.created_at))
+
+    # Music saves live in apps/music; shown only while the track or JCF playlist is.
+    for s in (TrackSave.objects.filter(account=account, track__in=music.live_tracks())
+              .select_related("track__audio", "track__cover").order_by("-created_at")[:limit]):
+        rows.append(("track", s.track, s.created_at))
+    for s in (PlaylistSave.objects.filter(account=account, playlist__in=music.curated_playlists())
+              .select_related("playlist").order_by("-created_at")[:limit]):
+        rows.append(("playlist", s.playlist, s.created_at))
     rows.sort(key=lambda r: r[2], reverse=True)
     return rows[:limit]
 

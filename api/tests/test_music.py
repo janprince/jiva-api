@@ -181,3 +181,20 @@ def test_a_playlist_needs_a_name_and_saving_one(client, auth, week):
     assert client.get(f"{URL}/playlists", **auth).json()[0]["saved"] is True
     assert client.delete(f"{URL}/playlists/{week.id}/saved", **auth).status_code == 204
     assert client.get(f"{URL}/playlists/{week.id}", **auth).json()["saved"] is False
+
+
+def test_saved_tracks_and_playlists_show_in_my_saved_list(client, auth, tracks, week):
+    """The Saved screen lists music too, as cards: a locked track carries no audio."""
+    for kind, target in (("track", tracks["inner"].slug), ("track", tracks["om"].id), ("playlist", week.id)):
+        assert client.put(f"/v1/saved/{kind}/{target}", **auth).status_code == 200
+    assert client.get(f"{URL}/tracks/{tracks['om'].id}", **auth).json()["saved"] is True
+
+    r = client.get("/v1/saved", **auth)
+    assert r.json()["counts"]["track"] == 2 and r.json()["counts"]["playlist"] == 1
+    assert "music/inner-chant.mp3" not in r.content.decode() and "audio_url" not in r.content.decode()
+    cards = {e["id"]: e for e in r.json()["items"]}
+    assert cards[str(tracks["inner"].id)]["track"]["locked"] is True
+    assert cards[str(week.id)]["playlist"]["title"] == week.title
+
+    client.delete(f"/v1/saved/track/{tracks['om'].id}", **auth)
+    assert client.get("/v1/saved", {"kind": "track"}, **auth).json()["counts"]["track"] == 1

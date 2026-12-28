@@ -18,6 +18,7 @@ from ninja.errors import HttpError
 from apps.content import services as content
 from apps.content.models import ContentItem, Event
 from apps.engagement import services
+from apps.music import services as music
 from apps.engagement.models import Notification, NotificationPreference, PushDevice
 from apps.learning.services import Viewer
 
@@ -329,7 +330,7 @@ def unregister_device(request, body: DeviceKeyIn):
 
 # --- Saved things ------------------------------------------------------------------------
 
-SaveKind = Literal["teaching", "inspiration", "event", "course", "practice"]
+SaveKind = Literal["teaching", "inspiration", "event", "course", "practice", "track", "playlist"]
 
 
 class SavedCourseOut(Schema):
@@ -351,6 +352,24 @@ class SavedPracticeOut(Schema):
     locked: bool
 
 
+class SavedTrackOut(Schema):
+    id: UUID
+    slug: str
+    title: str
+    kind: str
+    credit: str
+    duration_sec: int | None
+    cover_image: str | None
+    locked: bool = Field(description="Its audio comes only from `GET /v1/music/tracks/<id>`.")
+
+
+class SavedPlaylistOut(Schema):
+    id: UUID
+    slug: str
+    title: str
+    description: str
+
+
 class SavedEntryOut(Schema):
     kind: str
     id: UUID
@@ -363,6 +382,8 @@ class SavedEntryOut(Schema):
     event: EventOut | None
     course: SavedCourseOut | None
     practice: SavedPracticeOut | None
+    track: SavedTrackOut | None = None
+    playlist: SavedPlaylistOut | None = None
 
 
 class SavedListOut(Schema):
@@ -396,6 +417,15 @@ def _saved_entries(viewer: Viewer, rows) -> list[dict]:
             entry.update(title=thing.title, image=_image(thing.cover), course=SavedCourseOut(
                 id=thing.id, slug=thing.slug, title=thing.title, subtitle=thing.subtitle, program=thing.program.code,
                 cover_image=_image(thing.cover), locked=viewer.course_locked(thing)))
+        elif kind == "track":
+            cover = _image(thing.cover)
+            entry.update(title=thing.title, image=cover, duration_sec=thing.audio.duration_sec, track=SavedTrackOut(
+                id=thing.id, slug=thing.slug, title=thing.title, kind=thing.kind, credit=thing.credit,
+                duration_sec=thing.audio.duration_sec, cover_image=cover,
+                locked=music.track_locked(viewer, thing)))
+        elif kind == "playlist":
+            entry.update(title=thing.title, image=None, playlist=SavedPlaylistOut(
+                id=thing.id, slug=thing.slug, title=thing.title, description=thing.description))
         else:
             asset = thing.media_asset
             duration = asset.duration_sec if asset else None

@@ -2956,8 +2956,8 @@ Pushes are not sent from development or production until Firebase is set up; the
 
 ### Saved things
 
-Sign-in required. Save a teaching (content item, by id), an inspiration, event, course or practice (by id or
-slug). `PUT` saves, `DELETE` unsaves; both answer `{"kind": "event", "id": "…", "saved": true}` and are safe to
+Sign-in required. Save a teaching (content item, by id), an inspiration, event, course, practice, music
+track or JCF playlist (by id or slug). `PUT` saves, `DELETE` unsaves; both answer `{"kind": "event", "id": "…", "saved": true}` and are safe to
 repeat. 404 for something not shown; 422 for another kind.
 
 ```bash
@@ -2967,7 +2967,7 @@ curl "$API/v1/saved?kind=event" -H "Authorization: Bearer $TOKEN"
 
 ```json
 {
-  "counts": {"teaching": 3, "inspiration": 1, "event": 1, "course": 0, "practice": 0},
+  "counts": {"teaching": 3, "inspiration": 1, "event": 1, "course": 0, "practice": 0, "track": 0, "playlist": 0},
   "total": 5,
   "items": [
     {"kind": "event", "id": "019b…", "saved_at": "2027-01-04T09:00:00Z", "title": "New Year retreat",
@@ -2979,7 +2979,9 @@ curl "$API/v1/saved?kind=event" -H "Authorization: Bearer $TOKEN"
 
 Newest first; things taken down are left out. Exactly one of `item` (a feed card, never the body), `inspiration`,
 `event`, `course` (`slug`, `title`, `subtitle`, `program`, `cover_image`, `locked`) or `practice` (`slug`, `title`,
-`summary`, `duration_sec`, `locked`) is set, by `kind`. `counts` counts every kind whatever `?kind=` asks for.
+`summary`, `duration_sec`, `locked`) is set, by `kind`. `counts` counts every kind whatever `?kind=` asks for. A saved `track` (`slug`, `title`, `kind`, `credit`, `duration_sec`,
+`cover_image`, `locked`) carries no audio: play it from `GET /v1/music/tracks/<id>`; a `playlist` gives `slug`,
+`title`, `description`.
 
 ### Remind me before an event
 
