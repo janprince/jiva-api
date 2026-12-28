@@ -53,6 +53,8 @@ INSTALLED_APPS = [
     "apps.messaging",
     "apps.office",
     "apps.service",
+    "apps.giving",
+    "apps.shop",
 ]
 
 MIDDLEWARE = [

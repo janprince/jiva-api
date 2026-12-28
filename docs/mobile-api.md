@@ -39,7 +39,9 @@ API=http://localhost:8000
 6. [Campaigns](#6-campaigns)
 7. [Payments](#7-payments)
 8. [Centres](#8-centres)
-9. [Not built yet](#9-not-built-yet)
+9. [Giving](#9-giving)
+10. [The shop (JCF Organic)](#10-the-shop-jcf-organic)
+11. [Not built yet](#11-not-built-yet)
 
 ## 1. Signing up and signing in
 
@@ -1836,7 +1838,207 @@ curl -X PUT "$API/v1/centres/accra/follow" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-## 9. Not built yet
+## 9. Giving
+
+Giving in the app: causes, one-time gifts, my giving and receipts, and monthly partnerships. A cause is a campaign taking donations (the same ones as `/v1/campaigns`), with the app's extras: a category, featured, the amounts offered and what an amount does, progress notes. A gift is a payment (`purpose: DONATION`): start it here, open `checkout_url` in the in-app browser, and when the page reaches `callback_url` call `…/verify` until `status` is no longer `PENDING`. Paystack's webhook confirms it too, so closing the page early loses nothing. Only the server decides paid.
+
+Send `return_url: "jiva://payments/return"` (the app's own link; it must be in the server's `PAYMENT_RETURN_ORIGINS`). Refusals are `422` with a `code` in the detail entry: `bad_amount`, `bad_name`, `bad_email`, `cause_closed`, `bad_plan`, `bad_day`, `already_partner`, `not_active`, `bad_months`, `no_email`, `refused`. Gifts are between GHS 10 and GHS 100,000.
+
+| Endpoint | Sign-in | What |
+|---|---|---|
+| `GET /v1/giving/home` | optional | `featured`, the first `causes`, `causes_count`, `standard_amounts_minor`; signed in, `me` (this year's total, the monthly partnership). |
+| `GET /v1/giving/causes?category=` | no | Open causes and the category chips that have some. |
+| `GET /v1/giving/causes/{slug}` | no | One cause: `content` (Markdown), `latest_update`, `suggested_amounts_minor`, `amount_impacts`. |
+| `GET /v1/giving/plans` | no | Monthly amounts offered, the days offered (any 1–28 is accepted), limits. |
+| `POST /v1/giving/gifts` | optional | Start a one-time gift. Guests send `name` and `email`. |
+| `POST /v1/giving/gifts/{reference}/verify` | optional | Ask the provider; the gift's `status`, receipt and the cause's progress now. |
+| `GET /v1/giving/receipts/{reference}` | optional | A gift by its reference (a member's only to them). |
+| `GET /v1/giving/mine/summary?year=` | yes | The year: total, by cause, recent gifts, years with gifts, partnership. |
+| `GET /v1/giving/mine/history?year=&cause=` | yes | The year's gifts; `cause` is a cause id, `general` or `monthly`. Refunds are listed. |
+| `GET /v1/giving/mine/gifts/{id}` | yes | One gift. |
+| `POST /v1/giving/mine/summary/{year}/email` | yes | Emails the year's summary to the person's own address. |
+| `GET /v1/giving/monthly` | yes | `{"monthly": … or null}`: the running partnership. |
+| `POST /v1/giving/monthly` | yes | Start one: pays the first gift through checkout. |
+| `POST /v1/giving/monthly/{reference}/verify` | yes | The first gift's status, the partnership and `monthly_started`. |
+| `PATCH /v1/giving/monthly/{id}` | yes | Change `amount_minor`, `plan_id`, `day_of_month`, `cause_id` (`null`: where it is needed most). |
+| `POST /v1/giving/monthly/{id}/pause` `{months: 1–3}`, `/resume`, `/cancel` `{reason}` | yes | Pause, resume, stop. |
+
+Monthly gifts after the first are not charged automatically yet (`charged_automatically: false`, D-400). Receipts as PDF files are not built; the receipt number is the order reference.
+
+### Start a gift (guest)
+
+```bash
+curl -X POST "$API/v1/giving/gifts" \
+  -H "Content-Type: application/json" \
+  -d '{"amount_minor": 20000, "cause_id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "name": "Kofi Asante", "email": "kofi@example.com", "is_anonymous": false, "return_url": "jiva://payments/return"}'
+```
+
+`201 Created`
+
+```json
+{
+  "reference": "JIVA-3F9A1C2B7D4E5F60",
+  "checkout_url": "https://checkout.paystack.com/jiva-3f9a1c2b7d4e5f60",
+  "callback_url": "jiva://payments/return",
+  "amount_minor": 20000,
+  "currency": "GHS",
+  "access_code": "ac_jiva-3f9a1c2b7d4e5f60",
+  "monthly_id": null
+}
+```
+
+### Check the gift
+
+```bash
+curl -X POST "$API/v1/giving/gifts/JIVA-3F9A1C2B7D4E5F60/verify"
+```
+
+`200 OK`
+
+```json
+{
+  "reference": "JIVA-3F9A1C2B7D4E5F60",
+  "status": "PAID",
+  "amount_minor": 20000,
+  "currency": "GHS",
+  "receipt_number": "JIVA-3F9A1C2B7D4E5F60",
+  "gift_id": "019b5a20-1111-7c41-8a9d-4e6f1b2c3d4e",
+  "channel": "mobile_money",
+  "last4": "",
+  "cause": {"id": "019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "title": "Aburi Retreat House", "has_goal": true, "raised_minor": 9360000, "goal_minor": 15000000, "progress_percent": 62},
+  "donor_name": "Kofi Asante",
+  "is_anonymous": false,
+  "monthly": null,
+  "monthly_started": false
+}
+```
+
+### My giving this year
+
+```bash
+curl -X GET "$API/v1/giving/mine/summary?year=2026" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{
+  "year": 2026,
+  "currency": "GHS",
+  "total_minor": 250000,
+  "count": 2,
+  "causes_count": 2,
+  "by_cause": [
+    {"key": "cause-019b5a10-2f3e-7c41-8a9d-4e6f1b2c3d4e", "kind": "cause", "label": "Aburi Retreat House", "amount_minor": 200000, "count": 1},
+    {"key": "general", "kind": "general", "label": "Where it is needed most", "amount_minor": 50000, "count": 1}
+  ],
+  "is_final": false,
+  "receipt_numbers": ["JIVA-3F9A1C2B7D4E5F60", "JIVA-0A1B2C3D4E5F6071"],
+  "years": [2026],
+  "recent": [],
+  "monthly": null,
+  "name": "Ama Mensah"
+}
+```
+
+### Start a monthly partnership
+
+```bash
+curl -X POST "$API/v1/giving/monthly" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"plan_id": "019b5a30-2222-7c41-8a9d-4e6f1b2c3d4e", "day_of_month": 3, "return_url": "jiva://payments/return"}'
+```
+
+`201 Created`: the same as a gift, with `monthly_id`. After paying, `POST /v1/giving/monthly/{reference}/verify`:
+
+```json
+{
+  "reference": "JIVA-7C1D2E3F40516273",
+  "status": "PAID",
+  "monthly_started": true,
+  "monthly": {
+    "id": "019b5a31-3333-7c41-8a9d-4e6f1b2c3d4e",
+    "status": "ACTIVE",
+    "amount_minor": 20000,
+    "currency": "GHS",
+    "plan": {"id": "019b5a30-2222-7c41-8a9d-4e6f1b2c3d4e", "name": "Partner"},
+    "cause": null,
+    "day_of_month": 3,
+    "next_charge_date": "2027-01-03",
+    "paused_until": null,
+    "card": {"brand": "visa", "last4": "2290"},
+    "charged_automatically": false,
+    "since": "2026-12-03T09:00:00Z",
+    "gifts_count": 1,
+    "gifts_total_minor": 20000
+  }
+}
+```
+
+## 10. The shop (JCF Organic)
+
+Anyone may browse and buy. Prices and stock are the server's: the app keeps the cart on the phone, `POST /v1/shop/quote` prices it, and `POST /v1/shop/orders` prices it again and holds the stock for 30 minutes. Send `expected_total_minor` (the total the person saw): a different total answers `409` `price_changed` with the new quote. Fresh produce is pickup only. Statuses and kinds are upper case (`DELIVERY`, `PICKUP`, `PAID`, `READY_FOR_PICKUP` …).
+
+A guest's order answers once with `access_key`: keep it on the phone and send it as `X-Shop-Order-Key` for that order, or many as `X-Shop-Order-Keys: REF:key,REF:key` to list them. Signed in, a person sees their own orders (and guest orders made with their email) without keys.
+
+Refusals: `{"detail": "…", "code": "…", "quote": {…}?}`, `409` for `out_of_stock`, `price_changed`, `confirmed`, `expired`, `cancelled`, `too_late`; `422` for `empty_cart`, `bad_lines`, `bad_fulfilment`, `fresh_pickup_only`, `no_delivery_zone`, `no_pickup_point`, `bad_name`, `bad_email`, `bad_phone`, `bad_address`, `bad_gps`, `refused`.
+
+| Endpoint | Sign-in | What |
+|---|---|---|
+| `GET /v1/shop/home` | optional | Categories, popular products, and signed in, `buy_again`. |
+| `GET /v1/shop/categories` | no | Categories that have products (`pickup_only` when all are fresh). |
+| `GET /v1/shop/products?category=&q=&sort=&price=&in_stock=&deliverable=` | no | `sort`: popular, newest, price_asc, price_desc. `price`: under_30, 30_60, over_60. |
+| `GET /v1/shop/products/{slug}` | no | Sizes with price and stock, photos. |
+| `GET /v1/shop/checkout-options` | optional | Delivery zones (fee by region) and pickup centres, the person's own first. |
+| `POST /v1/shop/quote` | no | `{lines: [{variant_id, quantity}], fulfilment, region, pickup_centre_id}`. |
+| `POST /v1/shop/orders` | optional | The quote's body plus `name`, `email`, `phone`, the address (`area`, `address_line`, `landmark`, `ghanapost_gps`) and `expected_total_minor`. Signed in, name and email default to the person's. |
+| `GET /v1/shop/orders` | optional | My orders (paid ones), newest first. |
+| `GET /v1/shop/orders/{reference}` | key or owner | With tracking `steps` (`done`, `now`, `todo`) and, once ready, `pickup_code`. |
+| `POST /v1/shop/orders/{reference}/pay` | key or owner | `{return_url}`: opens checkout for the order's total; the hold restarts. |
+| `POST /v1/shop/orders/{reference}/verify` | key or owner | `state`: `PENDING`, `CONFIRMED`, `FAILED`, `EXPIRED`, `CANCELLED` or `PAID_NOT_CONFIRMED` (paid after the stock had gone: refunded by the shop). |
+| `POST /v1/shop/orders/{reference}/cancel` | key or owner | Before packing only; a paid order is refunded by the shop. |
+
+### Order the cart
+
+```bash
+curl -X POST "$API/v1/shop/orders" \
+  -H "Content-Type: application/json" \
+  -d '{"lines": [{"variant_id": "019b5b00-aaaa-7c41-8a9d-4e6f1b2c3d4e", "quantity": 2}], "fulfilment": "DELIVERY", "region": "Greater Accra", "area": "Osu", "address_line": "12 Oxford Street", "name": "Kofi Asante", "email": "kofi@example.com", "phone": "+233244000000", "expected_total_minor": 7500}'
+```
+
+`201 Created` (shortened)
+
+```json
+{
+  "reference": "SHOP-1A2B3C4D5E",
+  "status": "PENDING_PAYMENT",
+  "fulfilment": "DELIVERY",
+  "items": [{"title": "Wildflower honey", "variant_label": "250 g", "quantity": 2, "unit_price_minor": 2500, "line_total_minor": 5000, "product_slug": "honey", "variant_id": "019b5b00-aaaa-7c41-8a9d-4e6f1b2c3d4e", "tone": "HONEY", "is_fresh": false, "image": "https://images.example.org/h.jpg"}],
+  "subtotal_minor": 5000,
+  "delivery_fee_minor": 2500,
+  "total_minor": 7500,
+  "currency": "GHS",
+  "steps": [{"key": "placed", "state": "done", "at": "2026-12-28T10:00:00Z"}, {"key": "paid", "state": "todo", "at": null}],
+  "can_cancel": true,
+  "expires_at": "2026-12-28T10:30:00Z",
+  "hold_active": true,
+  "access_key": "k3y-only-shown-once"
+}
+```
+
+### Pay and check
+
+```bash
+curl -X POST "$API/v1/shop/orders/SHOP-1A2B3C4D5E/pay" \
+  -H "X-Shop-Order-Key: k3y-only-shown-once" -H "Content-Type: application/json" \
+  -d '{"return_url": "jiva://payments/return"}'
+```
+
+`200 OK`: `{"reference": "JIVA-…", "checkout_url": "https://checkout.paystack.com/…", "callback_url": "jiva://payments/return", "amount_minor": 7500, "currency": "GHS", "access_code": "…", "expires_at": "…"}`. Then `POST /v1/shop/orders/SHOP-1A2B3C4D5E/verify` until `state` is not `PENDING`; the receipt number is the payment's reference.
+
+## 11. Not built yet
 
 | What | Notes |
 |---|---|

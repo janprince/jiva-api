@@ -1,0 +1,12 @@
+{% extends "account/email/base_message.txt" %}
+{% block content %}{% autoescape off %}Thank you for your generosity. Here is your giving for {{ year }}{% if not is_final %} so far{% endif %}.
+
+Total: {{ total }} ({{ count }} gift{{ count|pluralize }})
+{% for line in lines %}
+- {{ line }}{% endfor %}
+
+Your receipts:{% for line in receipts %}
+- {{ line }}{% empty %}
+- None yet{% endfor %}
+
+Keep this email for your records.{% endautoescape %}{% endblock content %}
