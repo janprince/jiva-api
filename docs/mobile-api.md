@@ -39,6 +39,8 @@ API=http://localhost:8000
 6. [Campaigns](#6-campaigns)
 7. [Payments](#7-payments)
 8. [Centres](#8-centres)
+- [Programmes and registrations](#programmes-and-registrations)
+- [Consultations](#consultations)
 9. [Not built yet](#9-not-built-yet)
 
 ## 1. Signing up and signing in
@@ -1836,6 +1838,266 @@ curl -X PUT "$API/v1/centres/accra/follow" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+## Programmes and registrations
+
+Retreats, courses, workshops and gatherings people register for. Money is in
+minor units (`*_minor`, pesewas or cents); kinds and statuses are upper case.
+Refusals answer `{"code", "detail"}`; act on `code`:
+
+| Code | Status | When |
+|---|---|---|
+| `full`, `rooms_sold_out` | 409 | No places, or no rooms of that type, left. |
+| `too_many_people`, `invalid_options`, `invalid_tier` | 409 | More people than `max_people_per_registration`; an add-on or room type no longer offered. |
+| `not_open`, `closed`, `consent_required`, `not_eligible` | 409 / 403 | Registration window; both agreements needed; a students-only programme for a non-student. |
+| `expired`, `cancelled`, `confirmed`, `free` | 409 | Paying something that is gone, already paid, or free. |
+| `contact_centre` | 403 | Cancelling a paid place after free cancellation ended (refunds go through the centre). |
+| `invalid` | 422 | Answers to the programme's questions: `fields` (`{name: required/invalid/choice}`) and `participants` (`{"1": {"full_name": "required"}}`, by position from 0). |
+
+### Programmes
+
+Sign-in optional. Guests see `PUBLIC` programmes; signed-in people also see
+`MEMBERS` and `STUDENTS` ones (students-only ones have `eligible: false`
+unless the person is an Inner Space student). Soonest first; ended ones only
+with `include_past=true`. Filters: `type` (comma-separated), `centre` (ids or
+slugs), `city`, `include_online`, `online`, `from`, `to` (`YYYY-MM-DD`),
+`cost` (`free`/`paid`), `eligible_only`, `featured`, `q`, `page`, `size`.
+`state` is for the reader: `open`, `opening_soon`, `closed`, `full` or
+`registered`. `GET /v1/programmes/facets` gives the types and cities with
+counts.
+
+```bash
+curl -X GET "$API/v1/programmes?type=RETREAT&city=Accra" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{"items": [{"id": "019b…", "slug": "harmattan-2027", "title": "Harmattan Retreat", "year": 2027,
+  "type": "RETREAT", "audience": "MEMBERS", "summary": "", "cover_image": null,
+  "centre": {"id": "019b…", "slug": "accra", "name": "Accra", "city": "Accra"},
+  "is_online": false, "is_featured": true, "starts_on": "2027-01-10", "ends_on": "2027-01-12",
+  "venue": "Aburi Retreat House", "location": "Aburi", "venue_address": "", "requires_payment": true,
+  "currency": "GHS", "from_price_minor": 125000, "price_varies": true, "state": "open",
+  "places_left": 12, "capacity": 40, "registration_opens_at": null, "registration_closes_at": null,
+  "eligible": true}],
+ "total": 1, "page": 1, "size": 20}
+```
+
+### A programme
+
+`GET /v1/programmes/{slug}`: the card plus `description`, `form_schema` (the
+questions: `name`, `label`, `type` text/textarea/number/email/phone/yes_no/
+choice, `required`, `options`, `per_person`), `tiers` (room types:
+`price_per_person_minor`, `beds_per_room`, `rooms_available`, `is_sold_out`,
+`on_waitlist`), `costs` (`FLAT` or `PER_PERSON`, `is_optional` add-ons,
+`age_groups`), `guidelines_text`, `cancellation_policy_text`,
+`free_cancellation_until`, `session_count`, and for signed-in readers
+`my_registration_reference` and `prefill` (`full_name`, `phone`, `email`,
+earlier `answers`). `online_link` is only given once the reader's place is
+confirmed. `GET /v1/programmes/{slug}/schedule` gives `{days: [{date,
+sessions: [{start_time, end_time, title, leader, location}]}]}`.
+
+### Quote and register
+
+`POST /v1/programmes/{slug}/quote` and `…/register` take the same people:
+
+```bash
+curl -X POST "$API/v1/programmes/harmattan-2027/register" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"participants": [{"full_name": "Ama Mensah", "age_group": "ADULT", "options": ["<cost id>"], "answers": {"diet": "None"}},
+                        {"full_name": "Kofi Mensah", "age_group": "CHILD", "relationship": "child"}],
+       "tier_id": "<tier id>", "answers": {"emergency_name": "Yaw"},
+       "consent": {"guidelines": true, "cancellation_policy": true}}'
+```
+
+The quote answers `{currency, people, rooms, lines: [{kind fee/option/room,
+id, label, unit_amount_minor, quantity, amount_minor, rooms}], total_minor}`;
+registering charges exactly that. `201 Created`: `{requires_payment,
+registration}` (the registration as below). A paid registration holds its
+places and rooms for 24 hours (`expires_at`); a free one is `CONFIRMED` at
+once.
+
+Waiting for a sold-out room type: `PUT` (body `{"people": 2}`) or `DELETE`
+`/v1/programmes/{slug}/tiers/{tier_id}/waitlist`.
+
+### Paying
+
+1. `POST /v1/registrations/{reference}/pay` (`{"channel": "card"}` optional,
+   `return_url` defaults to `jiva://payments/done`) answers
+   `{order_reference, checkout_url, return_url, amount_minor, currency,
+   expires_at}`. Open `checkout_url`; the checkout is over when the page
+   reaches `return_url`. Each call starts a new attempt.
+2. Poll `GET /v1/registrations/{reference}/payment`: `state` is `pending`,
+   `confirmed`, `failed`, `expired`, `cancelled` or `paid_not_confirmed` (the
+   money came after the places had gone; the centre refunds it). The server
+   asks the provider itself, so the app never decides "paid".
+3. `POST /v1/registrations/{reference}/verify` asks the provider now and
+   answers the registration (`503` if it cannot be asked).
+
+The provider's webhook confirms too, so closing the app mid-payment loses
+nothing.
+
+### My registrations
+
+Sign-in required. `GET /v1/registrations?when=upcoming|past` answers
+`{results, counts: {upcoming, past}}`. `GET /v1/registrations/{reference}`:
+
+```json
+{"id": "019b…", "reference": "REG-2027-00001", "status": "CONFIRMED",
+ "programme": {"id": "019b…", "slug": "harmattan-2027", "title": "Harmattan Retreat", "starts_on": "2027-01-10",
+   "ends_on": "2027-01-12", "venue": "Aburi Retreat House", "venue_address": "", "location": "Aburi",
+   "latitude": null, "longitude": null, "cover_image": null, "free_cancellation_until": null,
+   "before_you_go": "Bring a shawl."},
+ "quantity": 2, "amount_minor": 174000, "currency": "GHS", "tier_name": "Twin room", "expires_at": null,
+ "created_at": "2026-12-28T10:00:00Z", "confirmed_at": "2026-12-28T10:05:00Z", "receipt_number": "R-2026-00001",
+ "attended": false,
+ "participants": [{"position": 1, "full_name": "Ama Mensah", "age_group": "ADULT", "relationship": "self",
+   "code": "REG-2027-00001-1", "addons": ["Shuttle"], "checked_in_at": null}],
+ "rooms": {"tier_name": "Twin room", "beds_per_room": 2, "count": 1},
+ "price_lines": [{"kind": "room", "id": "019b…", "label": "Twin room", "unit_amount_minor": 75000, "quantity": 2,
+   "amount_minor": 150000, "rooms": 1}],
+ "payment": {"paid_at": "2026-12-28T10:05:00Z", "amount_paid_minor": 174000, "channel": "mobile_money",
+   "method": "Mobile money"},
+ "receipt": {"number": "R-2026-00001", "pdf_path": "registrations/REG-2027-00001/receipt.pdf"},
+ "cancel_rule": "contact_centre", "online_link": ""}
+```
+
+Each participant's `code` is what their QR card shows. `POST
+/v1/registrations/{reference}/cancel` cancels while `cancel_rule` is
+`allowed`. `GET /v1/registrations/{reference}/receipt.pdf` is the receipt.
+
+Staff run programmes in the console under `/v1/staff/programmes`,
+`/programme-tiers`, `/programme-costs`, `/programme-sessions` (editing),
+`/programme-registrations` (list, cancel, resolve a payment issue),
+`/programme-participants/…/check-in` and `/programme-waitlist`.
+
+## Consultations
+
+A signed-in member's own consultations with Dr. Baffour Jan, in person at a
+centre or by video, under `/v1/me/consultations` (sign-in required). The member
+asks for one of the free times; the office confirms it, or suggests another
+time the member must accept (a time never changes silently). Moving or
+cancelling in the app is allowed up to 24 hours before (`can_change`,
+`change_deadline`); a suggestion can always be answered. Times are cut every 30
+minutes from the weekly hours staff set (`/v1/staff/consultation-hours`), from
+24 hours ahead to 60 days ahead. A member holds at most 3 open ones. A request
+whose time passed unconfirmed, or a suggestion left unanswered past
+`answer_by`, is released (`CANCELLED`, `cancel_reason: RELEASED`); a booked
+time a suggestion would have moved stays booked.
+
+Upper case throughout: `mode` `REMOTE`/`ONSITE`; `status` `REQUESTED`,
+`PROPOSED` (answer needed), `SCHEDULED` (booked), `DONE`, `CANCELLED`; `topic`
+`PRACTICE`, `PERSONAL`, `HEALTH`, `PATH`, `OTHER`; weekdays 1 Monday … 7
+Sunday. Refusals answer `{"code", "detail"}`; act on `code`:
+
+| Code | Status | When |
+|---|---|---|
+| `not_a_slot` | 422 | Not one of the free times (or inside the 24 hours). |
+| `slot_taken` | 409 | Someone took that time a moment ago. |
+| `too_many` | 429 | Three open consultations already. |
+| `centre_required`, `centre_closed`, `remote_closed`, `bad_mode`, `bad_topic`, `note_too_long`, `bad_reason`, `same_time` | 422 | What was sent cannot be used. |
+| `too_late` | 403 | Inside the 24 hours: call the office (`office_phone`). |
+| `no_proposal`, `proposal_expired` | 409 | Nothing to accept, or it expired. |
+
+The public booking form (`POST /v1/consultations`, no time, the office books a
+day) is separate. A form request shows in `/v1/me/consultations` once the
+office has booked its day.
+
+### What booking offers
+
+```bash
+curl -X GET "$API/v1/me/consultations/options" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 OK`
+
+```json
+{"slot_minutes": 30, "change_cutoff_hours": 24, "confirm_days": 2, "booking_horizon_days": 60,
+ "time_zone": "UTC", "remote_available": true, "remote_weekdays": [1, 2, 3, 4, 5],
+ "centres": [{"id": "019b…", "slug": "accra", "name": "Accra", "city": "Accra", "address": "…",
+              "phone": "+233302000000", "latitude": 5.6, "longitude": -0.2, "weekdays": [6]}],
+ "preferred_centre_id": "019b…", "topics": ["PRACTICE", "PERSONAL", "HEALTH", "PATH", "OTHER"],
+ "contact_phone": "+233 24 ••• 3456", "office_phone": "+233…"}
+```
+
+### Free days and times
+
+`GET /v1/me/consultations/availability?mode=ONSITE&centre=<centre id>&month=2027-01`
+gives every day of the month as `FREE`, `FULL` or `CLOSED`.
+`GET /v1/me/consultations/slots?mode=REMOTE&date=2027-01-12` gives the times of
+one day, taken ones included. When moving one of mine, add
+`&consultation=<id>` so its own time counts as free.
+
+```json
+{"month": "2027-01", "weekdays": [6], "days": [{"date": "2027-01-01", "state": "CLOSED"}, …]}
+{"date": "2027-01-12", "slot_minutes": 30, "slots": [{"starts_at": "2027-01-12T09:00:00Z", "taken": false}, …]}
+```
+
+### Ask for a time
+
+```bash
+curl -X POST "$API/v1/me/consultations" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"mode": "REMOTE", "starts_at": "2027-01-12T09:00:00Z", "topic": "PRACTICE",
+       "note": "About my practice", "first_time": true}'
+```
+
+`centre_id` for `ONSITE`; `contact_phone` only when it is not the member's own;
+`follow_up_of` an earlier consultation of theirs. `201 Created` with the
+consultation:
+
+```json
+{"id": "019b…", "mode": "REMOTE", "status": "REQUESTED", "date": "2027-01-12",
+ "starts_at": "2027-01-12T09:00:00Z", "confirmed": false, "pending_start": null, "proposal": null,
+ "duration_minutes": 30, "centre": null, "location_note": "", "topic": "PRACTICE",
+ "note": "About my practice", "first_time": true, "contact_phone": "+233 24 ••• 3456",
+ "upcoming": true, "can_change": true, "change_deadline": "2027-01-11T09:00:00Z",
+ "cancelled_by": "", "cancel_reason": "", "office_phone": "+233…",
+ "join": {"opens_at": null, "closes_at": null, "allowed": false, "reason": "not_confirmed"},
+ "follow_up_of": null,
+ "history": [{"kind": "REQUESTED", "actor": "MEMBER", "at": "…", "starts_at": "2027-01-12T09:00:00Z"}],
+ "created_at": "…"}
+```
+
+`starts_at` is the time the member holds (booked, else asked for); `confirmed`
+says it is booked. While booked, a move the member asked for is
+`pending_start` (the booked time stands until the office answers). A
+suggestion is `proposal: {starts_at, note, answer_by}`. History kinds:
+`REQUESTED`, `CONFIRMED`, `PROPOSED`, `ACCEPTED`, `CHANGE_REQUESTED`,
+`RESCHEDULED`, `CHANGE_DECLINED`, `CANCELLED`, `RELEASED`, `COMPLETED`; the
+actor is `MEMBER` or `OFFICE`, never a staff name. The office's notes are never
+sent.
+
+### Mine, one, and changes
+
+- `GET /v1/me/consultations?when=upcoming|past` → `{"results": [...]}` (upcoming soonest first, past latest first, at most 50).
+- `GET /v1/me/consultations/{id}` (someone else's is 404).
+- `POST /v1/me/consultations/{id}/reschedule` `{"starts_at": "…"}` asks for another free time.
+- `POST /v1/me/consultations/{id}/cancel` `{"reason": "CANT_MAKE|NOT_NEEDED|OTHER", "note": ""}`.
+- `POST /v1/me/consultations/{id}/accept` takes the office's suggestion.
+
+Each answers the consultation as above.
+
+### Join a video consultation
+
+`POST /v1/me/consultations/{id}/join` gives `{"url", "office_phone"}` from 15
+minutes before the start to its end, only when booked. Otherwise `403`
+`{"code": "not_allowed", "reason": "not_remote|not_confirmed|not_open_yet|ended|no_link", "office_phone"}`.
+The link is never in the consultation itself.
+
+### Staff side
+
+In the staff console (`consultations.manage`), all audited:
+`/v1/staff/consultation-hours` (weekly hours, `centre_id` empty for video;
+filters `centre_id`, `video=true`), `GET /v1/staff/consultations?needs_office=true`
+(times asked for and moves waiting), `POST …/{id}/confirm` (`meeting_url`,
+`location_note`, `send_sms`), `POST …/{id}/propose` (`starts_at`, `note`,
+`answer_by`), `POST …/{id}/decline-move`, `PATCH …/{id}` (`meeting_url`,
+`location_note`, `duration_minutes`, `staff_note`), `POST …/{id}/schedule`
+(a day, or a time with `starts_at`), `done`, `cancel`, `reopen`, and
+`GET /v1/staff/consultation-slots?mode=&centre_id=&day=` (the app's times on a
+day). The detail has the history with staff names.
+
 ## 9. Not built yet
 
 | What | Notes |
@@ -1844,6 +2106,6 @@ curl -X PUT "$API/v1/centres/accra/follow" \
 | Password reset by emailed code, changing the email | Available from allauth (see `$API/_allauth/openapi.html`), not shown here. |
 | Push notifications, device registration | Planned. |
 | Account deletion | Planned (needed for the app stores). |
-| Office requests in this guide | Built but not written up here yet: asking for a consultation (`POST /v1/consultations`), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
+| Office requests in this guide | Built but not written up here yet: asking for a consultation on the website form (`POST /v1/consultations`; the app's booking is under [Consultations](#consultations)), joining a centre (`POST /v1/centre-requests`), asking for a higher level (`POST /v1/learning/access-requests`). See the OpenAPI spec. Prayer requests are not built. |
 | Paying in the app through Apple or Google | Not decided yet; checkout is web-based for now. |
 | Real emails and texts on development servers | Codes are only printed in the server's log there. Ask the backend team for a code while testing. Production sends emails by SMTP and texts through Arkesel. |

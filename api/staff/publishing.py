@@ -34,7 +34,7 @@ from apps.community.models import Centre, ServiceTime
 from apps.content.models import TeachingTopic, Campaign, CampaignImage, ContentItem, ContentMedia, ContentTag, Event, EventRsvp, Inspiration, ShareTemplate, SiteBlock, Tag
 from apps.learning.models import Course, Lesson, LessonMedia, LessonPractice, Practice
 from apps.media.models import MediaAsset
-from apps.office.models import DigitalResource, VolunteerOpportunity
+from apps.office.models import ConsultationHours, DigitalResource, VolunteerOpportunity
 from apps.payments.models import Currency, Order, Price
 from apps.staff import audit
 from apps.staff.permissions import Perm
@@ -314,6 +314,11 @@ editable("/content-tags", ContentTag, perms=CONTENT, filters={"content_item_id":
          drafts_only_delete=False)
 editable("/site-blocks", SiteBlock, perms=CONTENT, filters={"site": "site", "kind": "kind", "status": "status"},
          search=("title", "subtitle"), ordering=("site", "kind", "position", F("occurred_on").desc(nulls_last=True), "title"))
+
+# The weekly hours the app's consultation times are cut from (no centre: video).
+editable("/consultation-hours", ConsultationHours, perms=(Perm.CONSULTATIONS,),
+         filters={"centre_id": "centre_id", "video": "centre__isnull", "is_active": "is_active"},
+         ordering=("centre__name", "weekday", "starts"), select=("centre",), drafts_only_delete=False)
 
 # Events, campaigns, centres
 editable("/events", Event, perms=(Perm.EVENTS,), filters={"status": "status", "centre_id": "centre_id"},

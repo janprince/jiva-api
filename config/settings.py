@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "apps.messaging",
     "apps.office",
     "apps.service",
+    "apps.programmes",
 ]
 
 MIDDLEWARE = [
@@ -247,6 +248,9 @@ SMS_BACKEND = env("SMS_BACKEND", default="apps.messaging.sms.ConsoleSMSBackend")
 ARKESEL_API_KEY = env("ARKESEL_API_KEY", default="")
 ARKESEL_SENDER_ID = env("ARKESEL_SENDER_ID", default="JCF")  # at most 11 characters
 ARKESEL_URL = env("ARKESEL_URL", default="https://sms.arkesel.com")
+
+# The number members are told to call about a consultation when no centre phone applies.
+CONSULTATION_OFFICE_PHONE = env("CONSULTATION_OFFICE_PHONE", default="")
 PHONE_DEFAULT_REGION = "GH"
 
 # Private files (staff-only documents) on Cloudflare R2. Links are signed by the

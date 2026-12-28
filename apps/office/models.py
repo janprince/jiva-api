@@ -4,7 +4,12 @@ they look after, and what reaches them from the public.
 
 - `inquiry` and `person_file`: private notes and documents on a person.
 - `consultation`: a consultation with Dr. Baffour Jan, from the public
-  booking form (REQUESTED) or booked by staff (SCHEDULED), to DONE or CANCELLED.
+  booking form (REQUESTED), asked for in the app at a free time (REQUESTED with
+  `requested_start`), or booked by staff (SCHEDULED), to DONE or CANCELLED. The
+  office may suggest another time (PROPOSED) that the member must accept.
+- `consultation_hours`: when consultations can be asked for in the app, at a
+  centre or by video; the app's free times are cut from them.
+- `consultation_event`: every step of a consultation, and who took it.
 - `request`: the website inbox for people who are not signed in (contact
   messages, volunteer applications, centre and Foundation sign-ups).
 - `subscription`: newsletter and lead lists.
@@ -54,6 +59,7 @@ class PersonFile(Model):
 
 class ConsultationStatus(models.TextChoices):
     REQUESTED = "REQUESTED", "Asked for, not yet booked"
+    PROPOSED = "PROPOSED", "Another time suggested; the member's answer is needed"
     SCHEDULED = "SCHEDULED", "Booked"
     DONE = "DONE", "Done"
     CANCELLED = "CANCELLED", "Closed without a consultation"
@@ -62,6 +68,37 @@ class ConsultationStatus(models.TextChoices):
 class ConsultationMode(models.TextChoices):
     ONSITE = "ONSITE", "In person"
     REMOTE = "REMOTE", "By phone or video"
+
+
+class ConsultationSource(models.TextChoices):
+    FORM = "FORM", "The public booking form"
+    APP = "APP", "Asked for in the app"
+    OFFICE = "OFFICE", "Booked by the office"
+
+
+class ConsultationTopic(models.TextChoices):
+    PRACTICE = "PRACTICE", "My practice"
+    PERSONAL = "PERSONAL", "Personal life"
+    HEALTH = "HEALTH", "Health and wellbeing"
+    PATH = "PATH", "The path"
+    OTHER = "OTHER", "Something else"
+
+
+class ConsultationActor(models.TextChoices):
+    MEMBER = "MEMBER", "The member"
+    OFFICE = "OFFICE", "The office"
+
+
+class CancelReason(models.TextChoices):
+    CANT_MAKE = "CANT_MAKE", "Can't make that time"
+    NOT_NEEDED = "NOT_NEEDED", "No longer needed"
+    OTHER = "OTHER", "Something else"
+    RELEASED = "RELEASED", "Released: the time passed without an answer"
+    OFFICE = "OFFICE", "Cancelled by the office"
+
+
+# How long one consultation lasts, and the grid the app's free times are cut on.
+SLOT_MINUTES = 30
 
 
 class HeardFrom(models.TextChoices):
@@ -79,6 +116,10 @@ class HeardFrom(models.TextChoices):
 class Consultation(Model):
     Status = ConsultationStatus
     Mode = ConsultationMode
+    Source = ConsultationSource
+    Topic = ConsultationTopic
+    Actor = ConsultationActor
+    CancelReason = CancelReason
 
     person = models.ForeignKey(Person, on_delete=models.PROTECT, related_name="consultations")
     status = models.CharField(max_length=10, choices=Status.choices)
@@ -96,8 +137,35 @@ class Consultation(Model):
     sms_sent_at = models.DateTimeField(null=True, blank=True, help_text="When the date was last texted.")
     handled_by = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     done_at = models.DateTimeField(null=True, blank=True)
-    staff_note = models.TextField(blank=True)
+    staff_note = models.TextField(blank=True, help_text="The office's own notes. Never shown to the member.")
     legacy_id = models.CharField(max_length=64, null=True, blank=True, unique=True)
+    source = models.CharField(max_length=6, choices=ConsultationSource.choices, default=ConsultationSource.OFFICE)
+    centre = models.ForeignKey(Centre, on_delete=models.SET_NULL, null=True, blank=True, related_name="consultations",
+                               help_text="Where an in-person consultation is held.")
+    # Times. `starts_at` is the booked time (a booking may have a day only).
+    # `requested_start` is the time the member asked for: a new request, or,
+    # while booked, a move waiting for the office (the booked time stands).
+    starts_at = models.DateTimeField(null=True, blank=True)
+    requested_start = models.DateTimeField(null=True, blank=True)
+    duration_minutes = models.PositiveSmallIntegerField(default=SLOT_MINUTES)
+    # The office's suggestion, waiting for the member (PROPOSED).
+    proposed_start = models.DateTimeField(null=True, blank=True)
+    proposal_note = models.CharField(max_length=300, blank=True, help_text="Shown to the member with the new time.")
+    answer_by = models.DateTimeField(null=True, blank=True, help_text="Without an answer by then, it is released.")
+    location_note = models.CharField(max_length=255, blank=True, help_text='e.g. "Ask at the front desk".')
+    meeting_url = models.URLField(max_length=500, blank=True,
+                                  help_text="The video link; the app hands it out from 15 minutes before.")
+    # What the member told us in the app. Seen only by them and the office.
+    topic = models.CharField(max_length=10, choices=ConsultationTopic.choices, blank=True)
+    first_time = models.BooleanField(null=True, blank=True)
+    contact_phone = models.CharField(max_length=40, blank=True, help_text="Where to reach them, if not their phone.")
+    cancelled_by = models.CharField(max_length=6, choices=ConsultationActor.choices, blank=True)
+    cancel_reason = models.CharField(max_length=10, choices=CancelReason.choices, blank=True)
+    cancel_note = models.CharField(max_length=300, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    follow_up_of = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="follow_ups")
+
+    ACTIVE = (ConsultationStatus.REQUESTED, ConsultationStatus.PROPOSED, ConsultationStatus.SCHEDULED)
 
     class Meta:
         db_table = "consultation"
@@ -107,6 +175,12 @@ class Consultation(Model):
             one_of("mode", ConsultationMode, table="consultation", blank=True),
             one_of("preferred_mode", ConsultationMode, table="consultation", blank=True),
             one_of("heard_from", HeardFrom, table="consultation", blank=True),
+            one_of("source", ConsultationSource, table="consultation"),
+            one_of("topic", ConsultationTopic, table="consultation", blank=True),
+            one_of("cancelled_by", ConsultationActor, table="consultation", blank=True),
+            one_of("cancel_reason", CancelReason, table="consultation", blank=True),
+            models.CheckConstraint(condition=~Q(status="PROPOSED") | Q(proposed_start__isnull=False),
+                                   name="consultation_proposed_has_time"),
             models.CheckConstraint(
                 condition=~Q(status__in=["SCHEDULED", "DONE"]) | Q(scheduled_for__isnull=False, mode__in=["ONSITE", "REMOTE"]),
                 name="consultation_booked_has_date_and_mode"),
@@ -114,6 +188,78 @@ class Consultation(Model):
         indexes = [
             models.Index(fields=["status", "scheduled_for"], name="consultation_by_status"),
             models.Index(fields=["person", "-created_at"], name="consultation_by_person"),
+            models.Index(fields=["mode", "centre", "status"], name="consultation_by_pool"),
+        ]
+
+    @property
+    def current_start(self):
+        """The time the member holds now: booked, else asked for."""
+        return self.starts_at or self.requested_start
+
+    @property
+    def pending_start(self):
+        """A move waiting for the office while the booked time stands."""
+        if self.status == ConsultationStatus.SCHEDULED and self.starts_at and self.requested_start:
+            return self.requested_start
+        return None
+
+
+class ConsultationHours(Model):
+    """A weekday and a time range when consultations can be asked for in the
+    app, at a centre or (no centre) by video. Times are cut into slots of
+    SLOT_MINUTES."""
+
+    centre = models.ForeignKey(Centre, on_delete=models.CASCADE, null=True, blank=True,
+                               related_name="consultation_hours", help_text="Empty for video consultations.")
+    weekday = models.PositiveSmallIntegerField(help_text="1 Monday … 7 Sunday.")
+    starts = models.TimeField(help_text="The first slot starts at this time (the Foundation's time zone).")
+    ends = models.TimeField(help_text="The last slot ends by this time.")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "consultation_hours"
+        ordering = ["centre__name", "weekday", "starts"]
+        constraints = [
+            models.CheckConstraint(condition=Q(weekday__gte=1, weekday__lte=7), name="consultation_hours_weekday_valid"),
+            models.CheckConstraint(condition=Q(ends__gt=models.F("starts")), name="consultation_hours_ends_after_start"),
+        ]
+
+    def __str__(self) -> str:
+        where = self.centre.name if self.centre_id else "Video"
+        return f"{where} · day {self.weekday} {self.starts:%H:%M}-{self.ends:%H:%M}"
+
+
+class ConsultationEventKind(models.TextChoices):
+    REQUESTED = "REQUESTED", "Asked for a time"
+    CONFIRMED = "CONFIRMED", "Booked"
+    PROPOSED = "PROPOSED", "Another time suggested"
+    ACCEPTED = "ACCEPTED", "Suggested time accepted"
+    CHANGE_REQUESTED = "CHANGE_REQUESTED", "Asked for another time"
+    RESCHEDULED = "RESCHEDULED", "Moved"
+    CHANGE_DECLINED = "CHANGE_DECLINED", "Move declined"
+    CANCELLED = "CANCELLED", "Cancelled"
+    RELEASED = "RELEASED", "Released without an answer"
+    COMPLETED = "COMPLETED", "Done"
+
+
+class ConsultationEvent(Model):
+    """One step in a consultation's history: what changed and who changed it
+    (the member, or the office and which staff account)."""
+
+    Kind = ConsultationEventKind
+
+    consultation = models.ForeignKey(Consultation, on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField(max_length=16, choices=ConsultationEventKind.choices)
+    actor = models.CharField(max_length=6, choices=ConsultationActor.choices)
+    staff = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    starts_at = models.DateTimeField(null=True, blank=True, help_text="The time this step was about.")
+
+    class Meta:
+        db_table = "consultation_event"
+        ordering = ["created_at", "id"]
+        constraints = [
+            one_of("kind", ConsultationEventKind, table="consultation_event"),
+            one_of("actor", ConsultationActor, table="consultation_event"),
         ]
 
 

@@ -9,12 +9,14 @@ from ninja import NinjaAPI
 
 from .auth import router as auth_router
 from .centres import router as centres_router
+from .consultations import router as consultations_router
 from .content import campaigns_router, events_router, inspirations_router
 from .forms import router as forms_router
 from .content import router as content_router
 from .learning import router as learning_router
 from .me import router as me_router
 from .payments import router as payments_router
+from .programmes import registrations_router, router as programmes_router
 from .security import bearer_auth
 from .staff import router as staff_router
 from .staff.base import PasswordChangeRequired
@@ -34,6 +36,7 @@ def health(request):
 
 api.add_router("/auth", auth_router)
 api.add_router("/me", me_router, auth=bearer_auth)
+api.add_router("/me/consultations", consultations_router, auth=bearer_auth)
 api.add_router("/learning", learning_router)
 api.add_router("/content", content_router)
 api.add_router("/events", events_router)
@@ -41,6 +44,8 @@ api.add_router("/campaigns", campaigns_router)
 api.add_router("/inspirations", inspirations_router)
 api.add_router("/centres", centres_router)
 api.add_router("/payments", payments_router)
+api.add_router("/programmes", programmes_router)
+api.add_router("/registrations", registrations_router)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)
 

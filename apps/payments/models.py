@@ -90,6 +90,7 @@ class Purpose(models.TextChoices):
     DONATION = "DONATION", "Donation to the foundation"
     OFFERING = "OFFERING", "Personal offering to Dr. Jan"
     EVENT = "EVENT", "Event"
+    PROGRAMME = "PROGRAMME", "Programme registration"
 
 
 class OrderStatus(models.TextChoices):

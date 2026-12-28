@@ -10,16 +10,18 @@ in person is simply themselves.
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from django.db import transaction
 from django.utils import timezone
 
+from apps.community.models import Centre
 from apps.identity.models import Account
 from apps.messaging import sms
 from apps.people.models import CareRecord, ContactPoint, Person
 
-from .models import Consultation, ConsultationMode, HeardFrom
+from . import bookings
+from .models import Consultation, ConsultationActor, ConsultationEventKind, ConsultationMode, ConsultationSource, HeardFrom
 
 log = logging.getLogger(__name__)
 Status = Consultation.Status
@@ -97,14 +99,14 @@ def submit_request(form: BookingForm, account: Account | None = None) -> tuple[C
         if person is None:
             person, created_person = _new_person(form), True
     Person.objects.select_for_update().filter(pk=person.pk).first()  # one request at a time per person
-    pending = Consultation.objects.filter(person=person, status=Status.REQUESTED).first()
+    pending = Consultation.objects.filter(person=person, status=Status.REQUESTED, requested_start__isnull=True).first()
     if pending:
         return pending, False
     submitted = {k: (v.isoformat() if isinstance(v, date) else v) for k, v in form.__dict__.items() if v}
     consultation = Consultation.objects.create(
         person=person, status=Status.REQUESTED, preferred_mode=form.preferred_mode, heard_from=form.heard_from,
         heard_detail=form.heard_detail[:255], note=form.note.strip(), submitted=submitted,
-        created_person=created_person, requested_at=timezone.now(),
+        created_person=created_person, requested_at=timezone.now(), source=ConsultationSource.FORM,
     )
     return consultation, True
 
@@ -112,29 +114,47 @@ def submit_request(form: BookingForm, account: Account | None = None) -> tuple[C
 # --- Booking -------------------------------------------------------------------------
 
 
-def _book(c: Consultation, mode: str, day: date, staff: Account) -> None:
+def _book(c: Consultation, mode: str, day: date, staff: Account, start: datetime | None = None,
+          centre: Centre | None = None) -> None:
     if mode not in ConsultationMode.values:
         raise ConsultationRefused("Choose in person or remote.")
-    c.status, c.mode, c.scheduled_for, c.handled_by = Status.SCHEDULED, mode, day, staff
+    if start is not None:
+        if timezone.is_naive(start):
+            start = timezone.make_aware(start)
+        day = timezone.localdate(start)
+    c.status, c.mode, c.scheduled_for, c.handled_by, c.starts_at = Status.SCHEDULED, mode, day, staff, start
+    # The office's own booking settles whatever was asked for or suggested.
+    c.requested_start, c.proposed_start, c.proposal_note, c.answer_by = None, None, "", None
+    if mode == ConsultationMode.REMOTE:
+        c.centre = None
+    elif centre is not None:
+        c.centre = centre
 
 
 @transaction.atomic
-def book(person: Person, *, mode: str, day: date, staff: Account, staff_note: str = "") -> Consultation:
+def book(person: Person, *, mode: str, day: date, staff: Account, staff_note: str = "",
+         start: datetime | None = None, centre: Centre | None = None) -> Consultation:
     c = Consultation(person=person, staff_note=staff_note.strip())
-    _book(c, mode, day, staff)
+    _book(c, mode, day, staff, start, centre)
     c.save()
+    bookings.record(c, ConsultationEventKind.CONFIRMED, ConsultationActor.OFFICE, staff, c.starts_at)
     return c
 
 
 @transaction.atomic
-def schedule(c: Consultation, *, mode: str, day: date, staff: Account) -> tuple[Consultation, bool]:
-    """Book a requested consultation, or move a booked one. (c, rescheduled)."""
-    c = Consultation.objects.select_for_update().get(pk=c.pk)
-    if c.status not in (Status.REQUESTED, Status.SCHEDULED):
+def schedule(c: Consultation, *, mode: str, day: date, staff: Account, start: datetime | None = None,
+             centre: Centre | None = None) -> tuple[Consultation, bool]:
+    """Book a requested consultation, or move a booked one, on a day or at a
+    time. (c, rescheduled)."""
+    c = Consultation.objects.select_for_update(of=("self",)).get(pk=c.pk)
+    if c.status not in Consultation.ACTIVE:
         raise ConsultationRefused("This consultation is closed.")
-    rescheduled = c.status == Status.SCHEDULED and (c.scheduled_for != day or c.mode != mode)
-    _book(c, mode, day, staff)
+    was = (c.status, c.scheduled_for, c.mode, c.starts_at)
+    _book(c, mode, day, staff, start, centre)
+    rescheduled = was[0] == Status.SCHEDULED and (was[1], was[2], was[3]) != (c.scheduled_for, c.mode, c.starts_at)
     c.save()
+    kind = ConsultationEventKind.RESCHEDULED if was[0] == Status.SCHEDULED else ConsultationEventKind.CONFIRMED
+    bookings.record(c, kind, ConsultationActor.OFFICE, staff, c.starts_at)
     return c, rescheduled
 
 
@@ -145,19 +165,19 @@ def mark_done(c: Consultation, *, staff: Account) -> Consultation:
         raise ConsultationRefused("Only a booked consultation can be marked done.")
     c.status, c.done_at, c.handled_by = Status.DONE, timezone.now(), staff
     c.save(update_fields=["status", "done_at", "handled_by", "updated_at"])
+    bookings.record(c, ConsultationEventKind.COMPLETED, ConsultationActor.OFFICE, staff)
     return c
 
 
 @transaction.atomic
 def cancel(c: Consultation, *, staff: Account, note: str = "") -> Consultation:
     c = Consultation.objects.select_for_update().get(pk=c.pk)
-    if c.status not in (Status.REQUESTED, Status.SCHEDULED):
+    if c.status not in Consultation.ACTIVE:
         raise ConsultationRefused("This consultation is already closed.")
-    c.status, c.handled_by = Status.CANCELLED, staff
     if note.strip():
         c.staff_note = "\n".join(p for p in (c.staff_note, note.strip()) if p)
-    c.save(update_fields=["status", "handled_by", "staff_note", "updated_at"])
-    return c
+    c.save(update_fields=["staff_note", "updated_at"])
+    return bookings._cancel(c, ConsultationActor.OFFICE, Consultation.CancelReason.OFFICE, staff=staff)
 
 
 @transaction.atomic
@@ -167,10 +187,12 @@ def reopen(c: Consultation, *, staff: Account) -> Consultation:
     c = Consultation.objects.select_for_update().get(pk=c.pk)
     if c.status != Status.CANCELLED or c.requested_at is None or c.scheduled_for:
         raise ConsultationRefused("Only a request that was closed without a date can be reopened.")
-    if Consultation.objects.filter(person=c.person_id, status=Status.REQUESTED).exists():
+    if Consultation.objects.filter(person=c.person_id, status=Status.REQUESTED, requested_start__isnull=True).exists():
         raise ConsultationRefused("This person already has another request waiting.")
     c.status, c.handled_by = Status.REQUESTED, staff
-    c.save(update_fields=["status", "handled_by", "updated_at"])
+    c.cancelled_by, c.cancel_reason, c.cancel_note, c.cancelled_at = "", "", "", None
+    c.save(update_fields=["status", "handled_by", "cancelled_by", "cancel_reason", "cancel_note", "cancelled_at",
+                          "updated_at"])
     return c
 
 
@@ -211,6 +233,9 @@ def booking_message(c: Consultation, rescheduled: bool = False) -> str:
     """Plain GSM characters (no curly quotes or long dashes) so it stays one SMS."""
     first = (c.person.given_name or c.person.name.split(" ")[0] or "there").strip()
     when = f"{c.scheduled_for:%A}, {c.scheduled_for.day} {c.scheduled_for:%B %Y}"
+    if c.starts_at:
+        local = timezone.localtime(c.starts_at)
+        when += f" at {local.strftime('%I').lstrip('0') or '12'}:{local:%M} {local:%p}"
     how = MODE_WORDS.get(c.mode, "")
     verb = "has been moved to" if rescheduled else "is on"
     return (f"Dear {first}, your consultation with Dr. Baffour Jan {verb} {when}"
