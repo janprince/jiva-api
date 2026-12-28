@@ -119,6 +119,7 @@ class ProfileOut(Schema):
     date_of_birth: str = Field(description="YYYY-MM-DD or empty.")
     email: str = Field(description="The sign-in email; changed by a code to the new address, not here.")
     phone: str = Field(description="The primary phone, E.164, or empty.")
+    telephone: str = Field(description="A second phone, E.164, or empty.")
     profession: str
     residence: str
     hometown: str
@@ -130,7 +131,8 @@ class ProfileOut(Schema):
     student_level: str | None
     on_record_since: datetime
     photo_url: str | None = Field(description="A link that lasts five minutes; null without a photo.")
-    photos_enabled: bool = Field(description="False until private file storage is set up.")
+    photos_enabled: bool = Field(description="Whether photos can be uploaded (private file storage is set up).")
+    membership_number: str | None = Field(description="JCF-M-00001, once they are a member or student.")
     leader_may_contact: bool
     show_name_in_groups: bool
     show_name_on_testimonies: bool
@@ -147,6 +149,7 @@ def _profile(person: Person) -> ProfileOut:
     return ProfileOut(
         id=person.id, name=values[changes.Field.NAME], gender=person.gender,
         date_of_birth=values[changes.Field.DATE_OF_BIRTH], email=email or "", phone=values[changes.Field.PHONE],
+        telephone=values[changes.Field.TELEPHONE], membership_number=person.membership_number,
         profession=person.profession, residence=person.residence, hometown=person.hometown, country=person.country,
         country_name=country_name(person.country),
         centre=CentreRefOut(id=centre.id, slug=centre.slug, name=centre.name) if centre else None,
@@ -218,7 +221,8 @@ def list_changes(request):
 class ChangeRequestIn(Schema):
     changes: dict[str, str | None] = Field(
         description="Field → new value. Fields: NAME, GENDER, DATE_OF_BIRTH, PROFESSION, RESIDENCE, HOMETOWN, "
-                    "COUNTRY, PHONE, CENTRE (a centre's id; empty for no centre). Unchanged fields are dropped.")
+                    "COUNTRY, PHONE, TELEPHONE (a second phone; empty removes it), CENTRE (a centre's id; empty "
+                    "for no centre), PHOTO (the key from POST /me/photo/upload). Unchanged fields are dropped.")
     note: str = ""
 
 
@@ -237,3 +241,81 @@ def withdraw_changes(request, request_id: UUID):
     except changes.ChangeRefused as e:
         raise HttpError(409, str(e)) from None
     return change_request_out(req)
+
+
+# --- Sign-in email: a code to the new address --------------------------------------------------
+
+
+class EmailIn(Schema):
+    email: str = Field(..., max_length=254)
+
+
+class EmailCodeOut(Schema):
+    masked_destination: str
+    retry_after: int = Field(description="Seconds before another code may be asked for.")
+
+
+@router.post("/email/code", response=EmailCodeOut, summary="Send a code to the email I want to sign in with",
+             description="422 codes: invalid_value, nothing_changed, email_in_use. 429 when asked too often.")
+def email_code(request, body: EmailIn):
+    from apps.identity import email_change
+
+    from .forms import limited
+
+    limited(request, "email_change_code", limit=10)
+    email, retry_after = email_change.send_code(request.user, body.email)
+    return EmailCodeOut(masked_destination=email_change.mask(email), retry_after=retry_after)
+
+
+class EmailConfirmIn(Schema):
+    email: str = Field(..., max_length=254)
+    code: str = Field(..., max_length=12)
+
+
+@router.post("/email/confirm", response=ProfileOut, summary="Confirm the code: my sign-in email changes now",
+             description="Signs out every other device, tells the old address and is audited. 422 code "
+                         "`invalid_code`; 429 after five wrong tries (ask for a new code).")
+def email_confirm(request, body: EmailConfirmIn):
+    from apps.identity import email_change
+
+    try:
+        email_change.confirm(request, request.user, body.email, body.code)
+    except email_change.TooManyAttempts:
+        raise HttpError(429, "Too many wrong codes. Ask for a new one.") from None
+    return _profile(Person.objects.get(pk=request.user.person_id))
+
+
+# --- Photo: uploaded straight to private storage, then asked for ---------------------------------
+
+PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic"}
+PHOTO_MAX_BYTES = 5 * 1024 * 1024
+
+
+class PhotoUploadIn(Schema):
+    content_type: str = Field(..., description="image/jpeg, image/png, image/webp or image/heic.")
+    size_bytes: int = Field(..., ge=1, le=PHOTO_MAX_BYTES)
+
+
+class UploadOut(Schema):
+    key: str
+    upload_url: str = Field(description="PUT the bytes here (same Content-Type, no Authorization header).")
+    expires_in: int
+
+
+@router.post("/photo/upload", response=UploadOut, summary="Get a link to upload a new photo",
+             description="Then send the key as PHOTO in POST /me/changes; the office approves it. 503 until "
+                         "file storage is set up.")
+def photo_upload(request, body: PhotoUploadIn):
+    ext = PHOTO_TYPES.get(body.content_type)
+    if ext is None:
+        raise HttpError(422, "Use a JPG, PNG, WebP or HEIC photo.")
+    if not storage.is_configured():
+        raise HttpError(503, "Photos are not available yet.")
+    key = storage.new_key(changes.photo_prefix(request.user.person), f"photo.{ext}")
+    return UploadOut(key=key, upload_url=storage.upload_url(key, 15 * 60), expires_in=15 * 60)
+
+
+@router.delete("/photo", response=ProfileOut, summary="Remove my photo now",
+               description="No approval needed; a photo still waiting is withdrawn too.")
+def remove_photo(request):
+    return _profile(changes.remove_photo(request.user.person))

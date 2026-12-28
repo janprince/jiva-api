@@ -1,0 +1,3 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}As you asked, your account has been closed: you can no longer sign in, and you have been signed out everywhere.
+
+Records the law asks us to keep, such as payments and gifts, stay with the office. If you change your mind, you are welcome to sign up again.{% endautoescape %}{% endblock content %}

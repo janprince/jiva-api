@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404
 from ninja import Field, Query, Router, Schema
 from ninja.errors import HttpError
 
+from apps.core import storage
 from apps.people import changes
 from apps.people.models import ProfileChangeRequest
 from apps.staff import audit
@@ -35,6 +36,8 @@ class StaffChangeOut(Schema):
     status: str
     reason: str
     record_changed: bool = Field(description="The record no longer holds the value they saw: check before approving.")
+    before_url: str | None = Field(None, description="PHOTO only: a link to the photo then (five minutes).")
+    after_url: str | None = Field(None, description="PHOTO only: a link to the photo asked for (five minutes).")
 
 
 class StaffChangeRequestOut(Schema):
@@ -48,6 +51,15 @@ class StaffChangeRequestOut(Schema):
     changes: list[StaffChangeOut]
 
 
+def _photo_url(change, key: str) -> str | None:
+    """Only while the file may still exist: the current photo, or one still waiting."""
+    if change.field != "PHOTO" or not key or not storage.is_configured():
+        return None
+    if change.status != "PENDING" and key != change.person.photo:
+        return None
+    return storage.download_url(key)
+
+
 def _out(req: ProfileChangeRequest) -> StaffChangeRequestOut:
     now = changes.current_values(req.person)
     return StaffChangeRequestOut(
@@ -56,7 +68,8 @@ def _out(req: ProfileChangeRequest) -> StaffChangeRequestOut:
         reviewed_at=req.reviewed_at,
         changes=[StaffChangeOut(field=c.field, before=c.before, after=c.after, before_label=c.before_label,
                                 after_label=c.after_label, status=c.status, reason=c.reason,
-                                record_changed=c.status == "PENDING" and now[c.field] != c.before)
+                                record_changed=c.status == "PENDING" and now[c.field] != c.before,
+                                before_url=_photo_url(c, c.before), after_url=_photo_url(c, c.after))
                  for c in req.changes.all()],
     )
 

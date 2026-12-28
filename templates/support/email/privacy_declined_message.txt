@@ -1,0 +1,5 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}The office could not complete your request ({{ what }}):
+
+{{ note }}
+
+Reply to this email if you have any questions.{% endautoescape %}{% endblock content %}

@@ -7,6 +7,9 @@ the access token it returns as `Authorization: Bearer <token>`.
 from django.core.exceptions import ValidationError
 from ninja import NinjaAPI
 
+from .account import router as account_router
+from .app import public_router as app_public_router
+from .app import router as app_router
 from .auth import router as auth_router
 from .centres import router as centres_router
 from .content import campaigns_router, events_router, inspirations_router
@@ -17,6 +20,7 @@ from .me import router as me_router
 from .payments import router as payments_router
 from .security import bearer_auth
 from .staff import router as staff_router
+from .support import router as support_router
 from .staff.base import PasswordChangeRequired
 
 api = NinjaAPI(
@@ -34,6 +38,9 @@ def health(request):
 
 api.add_router("/auth", auth_router)
 api.add_router("/me", me_router, auth=bearer_auth)
+api.add_router("/me", account_router, auth=bearer_auth)
+api.add_router("/app", app_router)
+api.add_router("/support", support_router)
 api.add_router("/learning", learning_router)
 api.add_router("/content", content_router)
 api.add_router("/events", events_router)
@@ -43,6 +50,7 @@ api.add_router("/centres", centres_router)
 api.add_router("/payments", payments_router)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)
+api.add_router("", app_public_router, auth=None)
 
 
 @api.exception_handler(ValidationError)

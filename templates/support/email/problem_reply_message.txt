@@ -1,0 +1,5 @@
+{% extends "account/email/base_message.txt" %}{% block content %}{% autoescape off %}The office answered your problem report {{ reference }}:
+
+{{ reply }}
+
+You can also read it in the app under Help, My reports.{% endautoescape %}{% endblock content %}
