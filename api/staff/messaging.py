@@ -5,7 +5,7 @@
 2. `POST /sms/broadcasts` with the same and a `client_token` (a fresh UUID
    per send; resending the same token returns the first broadcast, so a
    double click or retried request never sends twice).
-3. `manage.py sms_worker` sends it; follow progress on `GET /sms/broadcasts/{id}`.
+3. It is sent at once in the background (`messaging.sender`); follow progress on `GET /sms/broadcasts/{id}`.
 
 Arkesel delivers only to Ghana numbers: others are listed as SKIPPED.
 """
@@ -13,11 +13,12 @@ Arkesel delivers only to Ghana numbers: others are listed as SKIPPED.
 from datetime import datetime
 from uuid import UUID
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from ninja import Field, Query, Router, Schema, Status
 from ninja.errors import HttpError
 
-from apps.messaging import services
+from apps.messaging import sender, services
 from apps.messaging.models import RecipientStatus, SmsBroadcast
 from apps.messaging.services import BroadcastRefused
 from apps.staff import audit
@@ -128,7 +129,7 @@ def preview(request, body: MessageIn):
 
 @router.post("/sms/broadcasts", response={200: BroadcastOut, 201: BroadcastOut}, summary="Send a bulk SMS")
 def create(request, body: BroadcastIn):
-    """Queued at once and sent by the SMS worker. 201 when new; 200 with the
+    """Answers at once and sends in the background. 201 when new; 200 with the
     first broadcast when this client_token was already used."""
     require(request, Perm.SMS)
     audience = _audience(request, body.audience)
@@ -141,6 +142,7 @@ def create(request, body: BroadcastIn):
         raise HttpError(422, str(e)) from None
     if created:
         audit.record(request, "sms_broadcast.create", broadcast, after=audit.snapshot(broadcast))
+        transaction.on_commit(sender.start)
     return Status(201 if created else 200, _out(broadcast))
 
 
@@ -196,4 +198,6 @@ def cancel(request, broadcast_id: UUID):
 def retry(request, broadcast_id: UUID):
     """Queues again the numbers that failed (some of which may have been
     delivered; see their error) and any still waiting after a refusal."""
-    return _act(request, broadcast_id, services.retry, "sms_broadcast.retry")
+    out = _act(request, broadcast_id, services.retry, "sms_broadcast.retry")
+    transaction.on_commit(sender.start)
+    return out

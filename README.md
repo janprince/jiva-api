@@ -34,7 +34,7 @@ uv run python manage.py runserver
 | New migrations | `uv run python manage.py makemigrations` |
 | Export the OpenAPI spec (for client generation) | `uv run python manage.py export_openapi_schema --api api.v1.api --output openapi.json` |
 | Production checks | `DJANGO_DEBUG=false uv run python manage.py check --deploy` |
-| Send queued bulk SMS (run beside the web process in production) | `uv run python manage.py sms_worker --loop` |
+| Send queued bulk SMS by hand (the web process does it by itself) | `uv run python manage.py sms_worker` |
 | Ask Paystack and Stripe about payments still waiting (every 10 minutes in production) | `uv run python manage.py check_payments` |
 
 ## Signing in
@@ -171,7 +171,7 @@ it is limited to. Roles and their permissions: design doc, section 5.3.
 | Service team | `GET/POST /service/units`, `PATCH /service/units/{id}` (only Admins change `allowed_roles`); `GET/POST /service/members` (`concerns=true` for those to review), `GET/PATCH /service/members/{id}` (changes to type, status, units or allowance are added to the journey), `POST /service/members/{id}/journey`; `GET/POST /service/representatives`, `PATCH/DELETE /service/representatives/{id}` |
 | Team, audit | `GET /team`, `POST /role-assignments`, `DELETE /role-assignments/{id}`, `GET /audit` (giving or taking a role signs the person out everywhere) |
 | Staff accounts | `POST /accounts` (starting password; they must choose their own first), `POST /accounts/{id}/password`, `/deactivate`, `/activate`, `/sign-out`, `PUT /accounts/{id}/email`. Not for your own account or an Admin's. Until the password is changed, everything but `GET /me` answers `403` with `code: password_change_required` |
-| Bulk SMS | `POST /sms/preview`, `POST /sms/broadcasts` (with a fresh `client_token`), `GET /sms/broadcasts`, `GET /sms/broadcasts/{id}`, `GET …/recipients?status=`, `POST …/cancel`, `POST …/retry`. Admin and Administrator only. Sent by `manage.py sms_worker` |
+| Bulk SMS | `POST /sms/preview`, `POST /sms/broadcasts` (with a fresh `client_token`), `GET /sms/broadcasts`, `GET /sms/broadcasts/{id}`, `GET …/recipients?status=`, `POST …/cancel`, `POST …/retry`. Admin and Administrator only. Sent in the background by the web process, which carries on after a restart |
 | Payments | `GET /orders` (`status`, `purpose`, `provider`, `recipient`, `currency`, `campaign_id`, `person_id`, `paid_from`, `paid_to`, `general=true` for gifts to no campaign, `q`), `GET /orders/summary` (same filters: counts by status, money received less refunds), `GET /orders/{id}` (transactions, refunds, donor, buyer), `POST /orders/{id}/check` (`503` when the provider can't be asked), `PATCH /orders/{id}` (note, campaign, donor; the money itself only on unrefunded office payments), `DELETE /orders/{id}` (an office payment recorded by mistake; `409` once refunded or behind a membership), `POST /payments` (cash, MoMo, bank; a receipt number is accepted once per method), `POST /transactions/{id}/refunds`, `GET /webhook-events?failed=true`; prices at `/prices` |
 | Editing | `GET/POST /courses`, `GET/PATCH/DELETE /courses/{id}`, and the same for `lessons`, `lesson-media`, `practices`, `lesson-practices`, `media`, `content-items`, `content-media`, `tags`, `content-tags`, `site-blocks`, `events`, `campaigns`, `centres`, `volunteer-opportunities`, `teaching-topics`, `resources` (every role may read resources), `campaign-images`; `GET /events/{id}/rsvps`; `GET /event-summaries` (with answers) and `GET /campaign-summaries` (with amounts raised). A campaign is saved with its gallery as `image_ids`, in order. Those who edit events or campaigns may read and add images in `media`. A lesson can be saved with its `videos` and `practices`, a practice with its `video` and `lessons`, and a content item with its `video` and `tag_ids`, all or nothing. An empty `slug` is made from the title. Roles without `content.manage` read only active resources |
 | Courses and authors | `GET /course-summaries`, `GET /courses/{id}/outline`, `PUT /courses/{id}/lesson-order` (`lesson_ids`, all of them; `409` if the lessons changed meanwhile), `GET /lesson-options?q=`, `GET/POST /authors` |
@@ -207,7 +207,7 @@ apps/core          base model (UUIDv7 id, timestamps), naming-rule tests
 apps/people        person, contact_point, care_record
 apps/identity      account (the Django user), sign_in_link, allauth adapters (email, phone, Google),
                    tokens from our own endpoints (tokens.py), sign out everywhere (sessions.py)
-apps/messaging     Arkesel SMS (sms.py), sms_broadcast, sms_recipient, bulk sending (services.py), sms_worker
+apps/messaging     Arkesel SMS (sms.py), sms_broadcast, sms_recipient, bulk sending (services.py) in the background (sender.py)
 apps/community     centre, centre_affiliation
 apps/office        inquiry, person_file, consultation (rules and texts: consultations.py), request (the
                    website inbox: inbox.py), subscription, volunteer_opportunity, digital_resource

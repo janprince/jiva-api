@@ -81,7 +81,9 @@ decision changes.
   `send_many`). Tests replace `messaging.arkesel.request` with the `arkesel`
   fixture; an autouse fixture fails any test that would reach Arkesel.
 - **Bulk sends claim only PENDING rows** (`messaging.services`). Never resend
-  SENDING or FAILED rows automatically: they may have been delivered.
+  SENDING or FAILED rows automatically: they may have been delivered. The web
+  process sends them in a background thread (`messaging.sender`), started by
+  the staff API and on server start; no separate worker.
 - Our own emails use `apps.core.mail.send_templated` with templates in
   `templates/`; send them with `transaction.on_commit`.
 - **Public forms** (`api/forms.py`) call `limited(request, scope)` first and
