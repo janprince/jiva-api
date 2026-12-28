@@ -9,11 +9,13 @@ from .base import staff_auth
 from .overview import router as overview_router
 from .consultations import router as consultations_router
 from .editors import router as editors_router
+from .giving import router as giving_router
 from .inbox import router as inbox_router
 from .live import router as live_router
 from .insights import router as insights_router
 from .service import router as service_router
 from .support import router as support_router
+from .shop import router as shop_router
 from .uploads import router as uploads_router
 from .messaging import router as messaging_router
 from .office import router as office_router
@@ -46,3 +48,5 @@ router.add_router("", editors_router)
 router.add_router("", practice_activity_router)
 router.add_router("", live_router)
 router.add_router("", support_router)
+router.add_router("", giving_router)
+router.add_router("", shop_router)

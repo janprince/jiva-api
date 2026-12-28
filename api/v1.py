@@ -14,6 +14,7 @@ from .auth import router as auth_router
 from .centres import router as centres_router
 from .content import campaigns_router, events_router, inspirations_router
 from .forms import router as forms_router
+from .giving import router as giving_router
 from .content import router as content_router
 from .learning import router as learning_router
 from .live import live_router, questions_router, sessions_router
@@ -21,6 +22,7 @@ from .me import router as me_router
 from .payments import router as payments_router
 from .practice import journey_router, router as practice_router
 from .security import bearer_auth
+from .shop import router as shop_router
 from .staff import router as staff_router
 from .support import router as support_router
 from .staff.base import PasswordChangeRequired
@@ -55,6 +57,8 @@ api.add_router("/live", live_router)
 api.add_router("/sessions", sessions_router)
 api.add_router("/questions", questions_router)
 api.add_router("/payments", payments_router)
+api.add_router("/giving", giving_router)
+api.add_router("/shop", shop_router)
 api.add_router("/staff", staff_router)
 api.add_router("", forms_router)
 api.add_router("", app_public_router, auth=None)

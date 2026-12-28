@@ -2,7 +2,7 @@
 Payments: one record for every kind of money (design section 5.6).
 
 - `order` is what we ask for, created before checkout, with our own reference
-  and a purpose (membership, donation, offering).
+  and a purpose (membership, donation, offering, shop purchase).
 - `transaction` is money a provider (or the office) has confirmed. It always
   points back to its order, and (provider, provider_ref) is unique, so the
   same payment can never be counted twice.
@@ -90,6 +90,7 @@ class Purpose(models.TextChoices):
     DONATION = "DONATION", "Donation to the foundation"
     OFFERING = "OFFERING", "Personal offering to Dr. Jan"
     EVENT = "EVENT", "Event"
+    SHOP = "SHOP", "Shop purchase"  # apps/shop: priced by the shop, never a gift
 
 
 class OrderStatus(models.TextChoices):

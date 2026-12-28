@@ -247,6 +247,53 @@ def start_checkout(order: Order, return_url: str) -> providers.Checkout:
     return checkout
 
 
+# --- Orders that other modules price (the shop) --------------------------------------
+#
+# The shop works out what a cart costs from its own product prices (never from
+# the client) and asks for an order here; the money then moves exactly as for
+# any other order. Modules that give something when an order is paid register
+# a handler with `on_paid`; `confirm` calls it in its own transaction.
+
+SOLD_BY_MODULES = {Purpose.SHOP: Recipient.FOUNDATION}
+_ON_PAID: dict[str, list] = {}
+
+
+def on_paid(purpose: str, handler) -> None:
+    """Call `handler(order, transaction)` whenever an order of `purpose` is
+    confirmed (once per payment). Register in an AppConfig.ready."""
+    if handler not in _ON_PAID.setdefault(purpose, []):
+        _ON_PAID[purpose].append(handler)
+
+
+@transaction.atomic
+def create_priced_order(*, purpose: str, currency: str, amount_minor: int, person: Person | None = None,
+                        email: str = "") -> Order:
+    """An online order whose amount the calling module computed from its own
+    server-side prices (a shop cart). Only for purposes in SOLD_BY_MODULES."""
+    if purpose not in SOLD_BY_MODULES:
+        raise CheckoutRefused(f"{purpose} orders are not priced by a module")
+    if not amount_minor or amount_minor <= 0:
+        raise CheckoutRefused("Nothing to pay")
+    order = Order(reference=new_reference(), person=person, purpose=purpose, currency=currency,
+                  provider=provider_for(currency), recipient=SOLD_BY_MODULES[purpose], amount_minor=amount_minor,
+                  email=receipt_email(person, email))
+    order.full_clean()
+    order.save()
+    return order
+
+
+def payment_card(order: Order) -> dict:
+    """How a paid order was paid, as the provider told us: {channel, last4,
+    brand}. Empty strings when unknown (office payments, Stripe)."""
+    txn = order.transactions.order_by("verified_at").first() if order.pk else None
+    if txn is None:
+        return {"channel": "", "last4": "", "brand": ""}
+    auth = txn.raw.get("authorization") if isinstance(txn.raw, dict) else None
+    auth = auth if isinstance(auth, dict) else {}
+    return {"channel": txn.channel, "last4": str(auth.get("last4") or "")[:4],
+            "brand": str(auth.get("brand") or auth.get("card_type") or "")[:30]}
+
+
 # --- Confirming ------------------------------------------------------------------------
 
 
@@ -326,6 +373,8 @@ def take_checkout_key(order: Order, key: str) -> Account | None:
 
 
 def _fulfil(order: Order, txn: Transaction, actor: Account | None, terms: Terms | None = None) -> None:
+    for handler in _ON_PAID.get(order.purpose, ()):
+        handler(order, txn)  # inside confirm's transaction: a failure undoes the whole confirmation
     if order.purpose != Purpose.MEMBERSHIP or order.person is None:
         return  # gifts give nothing but thanks
     if terms:

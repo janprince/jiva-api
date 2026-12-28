@@ -32,6 +32,7 @@ class Perm(StrEnum):
     INBOX = "inbox.manage"  # website forms: messages, volunteers, centre and Foundation sign-ups
     CONSULTATIONS = "consultations.manage"  # booking requests and consultations
     SERVICE_TEAM = "service.manage"  # service team, units, allowances, representatives
+    SHOP = "shop.manage"  # JCF Organic: products, stock, delivery, orders
 
 
 ROLE_PERMISSIONS: dict[str, set[Perm]] = {
@@ -39,7 +40,7 @@ ROLE_PERMISSIONS: dict[str, set[Perm]] = {
     "ADMINISTRATOR": {
         Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE, Perm.MEMBERSHIPS,
         Perm.EVENTS, Perm.CAMPAIGNS, Perm.CENTRES, Perm.AUDIT, Perm.PAYMENTS, Perm.SMS,
-        Perm.INBOX, Perm.CONSULTATIONS, Perm.SERVICE_TEAM,
+        Perm.INBOX, Perm.CONSULTATIONS, Perm.SERVICE_TEAM, Perm.SHOP,
     },
     "SECRETARY": {Perm.PEOPLE_VIEW, Perm.PEOPLE_EDIT, Perm.PEOPLE_PRIVATE, Perm.INBOX, Perm.CONSULTATIONS},
     "MEDIA_OPERATIONS": {Perm.LEARNING, Perm.CONTENT, Perm.EVENTS},
