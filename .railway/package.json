@@ -1,0 +1,8 @@
+{
+  "name": "jiva-api-railway-config",
+  "private": true,
+  "description": "Railway infrastructure config for jiva-api (railway config plan/apply). Kept here so the API build stays Python.",
+  "dependencies": {
+    "railway": "3.26.0"
+  }
+}

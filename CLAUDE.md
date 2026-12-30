@@ -96,3 +96,9 @@ decision changes.
 - Tests: `uv run pytest` (needs local Postgres with a `jiva_api` database)
 - Migrations: `uv run python manage.py makemigrations`
 - OpenAPI: `uv run python manage.py export_openapi_schema --api api.v1.api --output openapi.json`
+- Railway services: `.railway/railway.ts` (jiva-api, and the jiva-reminders cron
+  that runs `send_event_reminders` every 5 minutes). Preview with
+  `railway config plan`, change with `railway config apply`; both need Node 22.6+
+  and `npm install` inside `.railway/` (kept there so the API still builds as
+  Python). Variables are not managed by the file: jiva-reminders references
+  jiva-api's (`${{jiva-api.NAME}}`).
