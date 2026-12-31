@@ -240,3 +240,65 @@ def test_staff_see_how_inspirations_were_received_without_names(client, staff, a
     assert [(r["id"], r["saved"], r["reflected"]) for r in rows] == [(str(i.id), 1, 1), (str(other.id), 1, 0)]
     assert set(rows[0]) == {"id", "date", "title", "status", "saved", "reflected"}  # never who
     assert client.get(f"{URL}/insights/inspirations", **h(staff("SECRETARY"))).status_code == 403
+
+
+def test_staff_add_a_design_with_their_own_artwork(client, staff, settings):  # noqa: F811
+    settings.R2_PUBLIC_URL = "https://media.example.org"
+    editor = h(staff("MEDIA_OPERATIONS"))
+    i = make(0)
+
+    def image(key, width, height):
+        return str(MediaAsset.objects.create(kind="IMAGE", provider="R2", storage_key=f"share-cards/{key}",
+                                             width=width, height=height).id)
+
+    # A new design needs artwork for each format it offers.
+    r = client.post(f"{URL}/share-templates", {"code": "harmattan", "name": "Harmattan", "square": True,
+                                               "story": True, "position": 5}, **JSON, **editor)
+    assert r.status_code == 422
+    assert {e["field"] for e in r.json()["detail"]} == {"square_image", "story_image"}
+
+    # The wrong shape is refused, with its size.
+    r = client.post(f"{URL}/share-templates", {"code": "harmattan", "name": "Harmattan", "square": True,
+                                               "square_image_id": image("wide.jpg", 1200, 800)}, **JSON, **editor)
+    assert r.status_code == 422 and "1200×800" in r.json()["detail"][0]["message"]
+
+    r = client.post(f"{URL}/share-templates", {
+        "code": "harmattan", "name": "Harmattan", "square": True, "story": True, "recommended_text_color": "DARK",
+        "square_image_id": image("h-square.jpg", 1080, 1080), "story_image_id": image("h-story.jpg", 1080, 1920),
+        "position": 5}, **JSON, **editor)
+    assert r.status_code in (200, 201), r.content
+    designs = {t["id"]: t for t in client.get(f"/v1/inspirations/{i.id}/share-data").json()["templates"]}
+    assert (designs["harmattan"]["name"], designs["harmattan"]["recommended_text_color"]) == ("Harmattan", "dark")
+    assert designs["harmattan"]["square_image_url"] == "https://media.example.org/share-cards/h-square.jpg"
+    assert designs["harmattan"]["story_image_url"] == "https://media.example.org/share-cards/h-story.jpg"
+    assert designs["cosmic"]["square_image_url"] is None  # the app's own artwork
+
+    # New artwork for a built-in design replaces the app's, for that format only.
+    cosmic = client.get(f"{URL}/share-templates", **editor).json()["items"]
+    cosmic = next(t for t in cosmic if t["code"] == "cosmic")
+    r = client.patch(f"{URL}/share-templates/{cosmic['id']}", {"square_image_id": image("c.jpg", 2160, 2160)},
+                     **JSON, **editor)
+    assert r.status_code == 200, r.content
+    designs = {t["id"]: t for t in client.get(f"/v1/inspirations/{i.id}/share-data").json()["templates"]}
+    assert designs["cosmic"]["square_image_url"].endswith("/share-cards/c.jpg")
+    assert designs["cosmic"]["story_image_url"] is None
+
+    # A story for a square-only built-in still needs its own artwork.
+    dawn = next(t for t in client.get(f"{URL}/share-templates", **editor).json()["items"] if t["code"] == "dawn")
+    r = client.patch(f"{URL}/share-templates/{dawn['id']}", {"story": True}, **JSON, **editor)
+    assert r.status_code == 422 and r.json()["detail"][0]["field"] == "story_image"
+
+    # The photo design takes no artwork.
+    photo = next(t for t in client.get(f"{URL}/share-templates", **editor).json()["items"] if t["code"] == "photo")
+    r = client.patch(f"{URL}/share-templates/{photo['id']}", {"square_image_id": image("p.jpg", 1080, 1080)},
+                     **JSON, **editor)
+    assert r.status_code == 422
+    assert AuditLog.objects.filter(target_type="share_template").count() == 2
+
+
+def test_staff_get_an_upload_link_for_share_artwork(client, staff):  # noqa: F811
+    r = client.post(f"{URL}/uploads", {"folder": "share-cards", "filename": "harmattan.jpg",
+                                       "content_type": "image/jpeg", "size_bytes": 300_000},
+                    **JSON, **h(staff("MEDIA_OPERATIONS")))
+    assert r.status_code == 200, r.content
+    assert r.json()["key"].startswith("share-cards/") and r.json()["kind"] == "IMAGE"

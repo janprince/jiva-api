@@ -1,5 +1,5 @@
 """Uploading files for the websites and the app: images (course covers,
-articles, events, campaigns, centres, website blocks) and audio or video
+articles, events, campaigns, centres, website blocks, share-card artwork) and audio or video
 (teachings, lessons, practices, inspiration readings).
 
 The file goes straight to storage through a signed link; the API never sees
@@ -22,8 +22,8 @@ from .base import require
 
 router = Router(tags=["staff: uploads"])
 
-FOLDERS = ("courses", "lessons", "practices", "content", "inspirations", "events", "campaigns", "centres", "site", "music",
-           "wallpapers", "media-kit")
+FOLDERS = ("courses", "lessons", "practices", "content", "inspirations", "share-cards", "events", "campaigns", "centres",
+           "site", "music", "wallpapers", "media-kit")
 MB = 1024 * 1024
 # kind → (content types, largest file, what to call them in an error)
 KINDS = {

@@ -21,7 +21,8 @@ from ninja.errors import HttpError
 
 from apps.content import services
 from apps.content.models import (
-    Campaign, Channel, ContentItem, Event, EventRsvp, Inspiration, ShareTemplate, SiteBlock, Tag,
+    PHOTO_SHARE_DESIGN as PHOTO_DESIGN, Campaign, Channel, ContentItem, Event, EventRsvp, Inspiration, ShareTemplate,
+    SiteBlock, Tag,
 )
 from apps.content.services import ItemLocked, RsvpRefused
 from apps.core.models import PublishStatus
@@ -614,6 +615,8 @@ class ShareTemplateOut(Schema):
     name: str
     recommended_text_color: Literal["light", "dark"]
     formats: list[str]
+    square_image_url: str | None = Field(None, description="Uploaded square artwork. Null: the app's own artwork.")
+    story_image_url: str | None = Field(None, description="Uploaded story artwork. Null: the app's own artwork.")
 
 
 class InspirationShareOut(Schema):
@@ -630,10 +633,6 @@ class InspirationShareOut(Schema):
     templates: list[ShareTemplateOut]
     photo_url: str | None = Field(None, description="The inspiration's photo, for the photo design. Null: no photo, "
                                                     "and the photo design is not offered.")
-
-
-# The share design that puts the inspiration's own photo above the words.
-PHOTO_DESIGN = "photo"
 
 
 def _share_photo(asset) -> str | None:
@@ -728,7 +727,8 @@ def inspiration_share_data(request, identifier: str):
     inspiration = _shown_inspiration(identifier)
     url = _canonical_url(inspiration)
     photo = _share_photo(inspiration.cover)
-    designs = [d for d in ShareTemplate.objects.filter(enabled=True) if d.code != PHOTO_DESIGN or photo]
+    designs = [d for d in ShareTemplate.objects.filter(enabled=True).select_related("square_image", "story_image")
+               if d.code != PHOTO_DESIGN or photo]
     # With a photo, the photo design comes first and is chosen first.
     designs.sort(key=lambda d: d.code != PHOTO_DESIGN)
     default = (designs[0] if photo and designs and designs[0].code == PHOTO_DESIGN
@@ -740,7 +740,8 @@ def inspiration_share_data(request, identifier: str):
         default_template_id=default.code if default else None,
         templates=[
             dict(id=d.code, name=d.name, recommended_text_color=d.recommended_text_color.lower(),
-                 formats=[f for f, has in (("square", d.square), ("story", d.story)) if has])
+                 formats=[f for f, has in (("square", d.square), ("story", d.story)) if has],
+                 square_image_url=_share_photo(d.square_image), story_image_url=_share_photo(d.story_image))
             for d in designs
         ],
         photo_url=photo,

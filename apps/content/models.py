@@ -9,6 +9,7 @@ updates, Inner Space studies), plus events, campaigns and small website blocks.
 - Who may open an item is decided only in apps/content/services.py.
 """
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.utils.text import slugify
@@ -483,20 +484,41 @@ class TextColor(models.TextChoices):
     DARK = "DARK", "Dark text"
 
 
+# Designs whose artwork ships inside the app, by format. Any other design
+# needs uploaded artwork for each format it offers.
+BUILT_IN_SHARE_ARTWORK = {
+    "cosmic": {"square", "story"},
+    "dawn": {"square"},
+    "stillness": {"square"},
+    "light": {"square"},
+}
+PHOTO_SHARE_DESIGN = "photo"
+SHARE_FORMATS = {"square": (1080, 1080, "1080×1080"), "story": (1080, 1920, "1080×1920")}
+
+
 class ShareTemplate(Model):
-    """A share-card design for inspirations. The artwork ships with the app,
-    keyed by `code`; here staff switch designs on or off, pick the default and
-    the order. A new code shows only once an app release has its artwork.
-    "photo" needs no artwork: it puts the inspiration's own photo above the
-    words, is offered only when there is one, and is then chosen first."""
+    """A share-card design for inspirations: the background the words sit on.
+    Staff switch designs on or off, pick the default and the order, and can
+    add designs of their own by uploading artwork for each format. cosmic,
+    dawn, stillness and light come with the app; uploaded artwork replaces
+    theirs. "photo" needs no artwork: it puts the inspiration's own photo above
+    the words, is offered only when there is one, and is then chosen first."""
 
     TextColor = TextColor
 
-    code = models.SlugField(max_length=40, unique=True, help_text="Matches the app's artwork, e.g. cosmic.")
-    name = models.CharField(max_length=60, help_text="For staff; the app shows its own translated name.")
-    recommended_text_color = models.CharField(max_length=5, choices=TextColor.choices, default=TextColor.LIGHT)
-    square = models.BooleanField(default=True, help_text="Has square artwork (posts).")
-    story = models.BooleanField(default=False, help_text="Has tall artwork (stories).")
+    code = models.SlugField(max_length=40, unique=True,
+                            help_text="A short id, e.g. harmattan. cosmic, dawn, stillness and light come with the app.")
+    name = models.CharField(max_length=60, help_text="Shown under the style in the app for designs you add (the app "
+                                                     "names the built-in ones in the reader's language).")
+    recommended_text_color = models.CharField(max_length=5, choices=TextColor.choices, default=TextColor.LIGHT,
+                                              help_text="Light text on dark artwork, dark text on light artwork.")
+    square = models.BooleanField(default=True, help_text="Offer it for posts (square). Needs square artwork.")
+    story = models.BooleanField(default=False, help_text="Offer it for stories (tall). Needs story artwork.")
+    square_image = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                     help_text="Square artwork, 1080×1080. Leave the middle calm: the words go there.")
+    story_image = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+                                    help_text="Story artwork, 1080×1920. Keep the top and bottom calm too: the apps "
+                                              "put their own buttons there.")
     enabled = models.BooleanField(default=True)
     is_default = models.BooleanField(default=False, help_text="Chosen first. Only one design can be the default.")
     position = models.PositiveIntegerField(default=0)
@@ -509,6 +531,33 @@ class ShareTemplate(Model):
             models.UniqueConstraint(fields=["is_default"], condition=Q(is_default=True),
                                     name="share_template_one_default"),
         ]
+
+    def artwork(self, fmt: str):
+        """The uploaded artwork for a format, or None (built-in or none)."""
+        return self.square_image if fmt == "square" else self.story_image
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.code == PHOTO_SHARE_DESIGN:
+            if self.square_image_id or self.story_image_id:
+                errors["square_image"] = "The photo design uses each inspiration's own photo: upload no artwork."
+        else:
+            built_in = BUILT_IN_SHARE_ARTWORK.get(self.code, set())
+            for fmt, (width, height, label) in SHARE_FORMATS.items():
+                image = self.artwork(fmt)
+                if image is not None:
+                    if image.kind != MediaAsset.Kind.IMAGE:
+                        errors[f"{fmt}_image"] = "Choose an image."
+                    elif image.width and image.height and abs(image.width / image.height - width / height) > 0.02:
+                        errors[f"{fmt}_image"] = (f"This picture is {image.width}×{image.height}; {fmt} artwork "
+                                                  f"needs the shape of {label}.")
+                if getattr(self, fmt) and image is None and fmt not in built_in:
+                    errors[f"{fmt}_image"] = f"Upload {fmt} artwork ({label}), or switch {fmt} off."
+        if self.enabled and not (self.square or self.story):
+            errors["square"] = "Offer it for posts, stories or both, or switch it off."
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self) -> str:
         return self.name or self.code
