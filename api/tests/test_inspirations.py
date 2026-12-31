@@ -141,10 +141,34 @@ def test_share_data_has_a_short_excerpt_the_link_and_the_designs(client):
     assert [(t["id"], t["recommended_text_color"], t["formats"]) for t in body["templates"]] == [
         ("cosmic", "light", ["square", "story"]), ("dawn", "light", ["square"]),
         ("stillness", "light", ["square"]), ("light", "dark", ["square"]),
-    ]
+    ]  # no photo: no photo design
+    assert body["photo_url"] is None
     written = make(-1, share_excerpt="Be here.", sharing_allowed=False)
     body = client.get(f"/v1/inspirations/{written.slug}/share-data").json()
     assert (body["share_excerpt"], body["sharing_allowed"]) == ("Be here.", False)
+
+
+def test_with_a_photo_the_photo_design_comes_first_and_is_chosen(client, settings):
+    settings.R2_PUBLIC_URL = "https://media.example.org"
+    photo = MediaAsset.objects.create(kind="IMAGE", provider="R2", storage_key="inspirations/teacher.jpg",
+                                      thumbnail="https://media.example.org/inspirations/teacher-small.jpg")
+    i = make(0, cover=photo)
+    body = client.get(f"/v1/inspirations/{i.id}/share-data").json()
+    assert body["photo_url"] == "https://media.example.org/inspirations/teacher.jpg"  # full size, not the thumbnail
+    assert body["default_template_id"] == "photo"
+    assert [(t["id"], t["recommended_text_color"], t["formats"]) for t in body["templates"]][0] == (
+        "photo", "dark", ["square", "story"])
+    assert [t["id"] for t in body["templates"]][1:] == ["cosmic", "dawn", "stillness", "light"]
+
+    # A linked image (no file of ours) still works; switched off, it is not offered.
+    linked = MediaAsset.objects.create(kind="IMAGE", provider="YOUTUBE", provider_id="x",
+                                       thumbnail="https://img.example.org/p.jpg")
+    other = make(-1, cover=linked)
+    assert client.get(f"/v1/inspirations/{other.id}/share-data").json()["photo_url"] == "https://img.example.org/p.jpg"
+    from apps.content.models import ShareTemplate
+    ShareTemplate.objects.filter(code="photo").update(enabled=False)
+    body = client.get(f"/v1/inspirations/{i.id}/share-data").json()
+    assert (body["default_template_id"], "photo" in [t["id"] for t in body["templates"]]) == ("cosmic", False)
 
 
 def test_an_unpublished_related_teaching_is_not_linked(client):
@@ -183,7 +207,7 @@ def test_staff_switch_share_designs_off_and_choose_the_default(client, staff):  
     editor = h(staff("MEDIA_OPERATIONS"))
     i = make(0)
     designs = {t["code"]: t for t in client.get(f"{URL}/share-templates", **editor).json()["items"]}
-    assert list(designs) == ["cosmic", "dawn", "stillness", "light"]
+    assert list(designs) == ["cosmic", "dawn", "stillness", "light", "photo"]
 
     r = client.patch(f"{URL}/share-templates/{designs['cosmic']['id']}", {"enabled": False, "is_default": False},
                      **JSON, **editor)

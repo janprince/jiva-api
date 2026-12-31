@@ -486,7 +486,9 @@ class TextColor(models.TextChoices):
 class ShareTemplate(Model):
     """A share-card design for inspirations. The artwork ships with the app,
     keyed by `code`; here staff switch designs on or off, pick the default and
-    the order. A new code shows only once an app release has its artwork."""
+    the order. A new code shows only once an app release has its artwork.
+    "photo" needs no artwork: it puts the inspiration's own photo above the
+    words, is offered only when there is one, and is then chosen first."""
 
     TextColor = TextColor
 

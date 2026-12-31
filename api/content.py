@@ -628,6 +628,17 @@ class InspirationShareOut(Schema):
     sharing_allowed: bool
     default_template_id: str | None = Field(description="Null when staff switched every design off.")
     templates: list[ShareTemplateOut]
+    photo_url: str | None = Field(None, description="The inspiration's photo, for the photo design. Null: no photo, "
+                                                    "and the photo design is not offered.")
+
+
+# The share design that puts the inspiration's own photo above the words.
+PHOTO_DESIGN = "photo"
+
+
+def _share_photo(asset) -> str | None:
+    """Full size where we keep the file, for a sharp card; else its image link."""
+    return (file_url(asset) or asset.thumbnail or None) if asset else None
 
 
 def _reading_minutes(i: Inspiration) -> int:
@@ -716,8 +727,12 @@ def inspiration_share_data(request, identifier: str):
     the card designs that may be used. Check `sharing_allowed` first."""
     inspiration = _shown_inspiration(identifier)
     url = _canonical_url(inspiration)
-    designs = list(ShareTemplate.objects.filter(enabled=True))
-    default = next((d for d in designs if d.is_default), designs[0] if designs else None)
+    photo = _share_photo(inspiration.cover)
+    designs = [d for d in ShareTemplate.objects.filter(enabled=True) if d.code != PHOTO_DESIGN or photo]
+    # With a photo, the photo design comes first and is chosen first.
+    designs.sort(key=lambda d: d.code != PHOTO_DESIGN)
+    default = (designs[0] if photo and designs and designs[0].code == PHOTO_DESIGN
+               else next((d for d in designs if d.is_default), designs[0] if designs else None))
     return dict(
         id=inspiration.id, slug=inspiration.slug, share_excerpt=_share_excerpt(inspiration),
         author=inspiration.author, category=inspiration.category, date=inspiration.date, canonical_url=url,
@@ -728,6 +743,7 @@ def inspiration_share_data(request, identifier: str):
                  formats=[f for f, has in (("square", d.square), ("story", d.story)) if has])
             for d in designs
         ],
+        photo_url=photo,
     )
 
 
