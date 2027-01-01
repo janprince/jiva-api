@@ -69,12 +69,15 @@ def get(provider: str) -> ModuleType:
 
 # --- HTTP ------------------------------------------------------------------------------
 
+# Paystack's firewall refuses Python's default "Python-urllib" name (403, error 1010).
+USER_AGENT = "payments-client/1.0"
+
 
 def request(method: str, url: str, *, headers: dict, json_body=None, form=None, timeout=20) -> dict:
     """One HTTP call that returns the JSON body; any failure is a ProviderError
     (with the provider's own message when there is one)."""
     data = None
-    headers = {"Accept": "application/json", **headers}
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT, **headers}
     if json_body is not None:
         data = json.dumps(json_body).encode()
         headers["Content-Type"] = "application/json"
