@@ -64,7 +64,8 @@ def featured(causes: list[Campaign]) -> Campaign | None:
 
 
 def gift_limits(currency: str = CURRENCY) -> tuple[int, int]:
-    return settings.GIFT_LIMITS_MINOR[currency]
+    """A cause gift's limits: the same as any Foundation donation."""
+    return settings.GIFT_LIMITS_MINOR["DONATION"][currency]
 
 
 def offered_amounts(detail: CauseDetail | None, currency: str = CURRENCY) -> list[int]:

@@ -135,8 +135,8 @@ def is_allowed_return_url(url: str) -> bool:
 # --- Orders ----------------------------------------------------------------------------
 
 
-def _check_gift_amount(amount_minor: int | None, currency: str) -> int:
-    low, high = settings.GIFT_LIMITS_MINOR.get(currency, (None, None))
+def _check_gift_amount(purpose: str, amount_minor: int | None, currency: str) -> int:
+    low, high = settings.GIFT_LIMITS_MINOR[purpose].get(currency, (None, None))
     if low is None:
         raise CheckoutRefused(f"Gifts in {currency} are not accepted")
     if amount_minor is None or not low <= amount_minor <= high:
@@ -208,9 +208,9 @@ def create_order(
             order.campaign = Campaign.objects.filter(slug=campaign_slug, status=Campaign.Status.ACTIVE).first()
             if order.campaign is None:
                 raise CheckoutRefused("This campaign is not taking donations")
-        order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.FOUNDATION
+        order.amount_minor, order.recipient = _check_gift_amount(purpose, amount_minor, currency), Recipient.FOUNDATION
     elif purpose == Purpose.OFFERING:
-        order.amount_minor, order.recipient = _check_gift_amount(amount_minor, currency), Recipient.DR_JAN
+        order.amount_minor, order.recipient = _check_gift_amount(purpose, amount_minor, currency), Recipient.DR_JAN
     elif purpose == Purpose.PROGRAMME and registration is not None:
         if registration.person_id != getattr(person, "pk", None) or registration.currency != currency:
             raise CheckoutRefused("This registration is not yours to pay")
@@ -450,6 +450,38 @@ def refresh_order(order: Order, *, must_answer: bool = False) -> Order:
         return order
     payment.reference = order.reference
     return _settle(order, payment)
+
+
+def check_waiting(*, after_minutes: int = 5, days: int = 3) -> dict[str, int]:
+    """Ask about every online order still waiting (`check_payments`), for
+    people who paid and never came back. One that goes wrong never stops the
+    rest; it stays waiting, where staff see it."""
+    now = timezone.now()
+    waiting = Order.objects.filter(
+        status=Status.PENDING, provider__in=ONLINE_PROVIDERS,
+        created_at__gt=now - timedelta(days=days), created_at__lt=now - timedelta(minutes=after_minutes),
+    ).order_by("created_at")
+    counts = {"asked": 0, "paid": 0, "ended": 0, "not answered": 0, "need staff": 0}
+    for order in list(waiting):
+        counts["asked"] += 1
+        try:
+            order = refresh_order(order, must_answer=True)
+        except PaymentUnavailable:
+            counts["not answered"] += 1
+            continue
+        except PaymentMismatch as e:
+            logger.error("Checking waiting payments: %s", e)
+            counts["need staff"] += 1
+            continue
+        except Exception:
+            logger.exception("Checking waiting payments: %s", order.reference)
+            counts["need staff"] += 1
+            continue
+        if order.status == Status.PAID:
+            counts["paid"] += 1
+        elif order.status != Status.PENDING:
+            counts["ended"] += 1
+    return counts
 
 
 def handle_webhook(provider: str, body: bytes, headers) -> WebhookEvent:

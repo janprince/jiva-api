@@ -94,6 +94,7 @@ def centres(src, ctx: Run, images: Images) -> None:
             leader_name=clean.text(c.get("leader_name"))[:255], leader_title=clean.text(c.get("leader_title"))[:255],
             leader_image=images(c.get("leader_avatar"), clean.text(c.get("leader_name"))),
             description=clean.text(c.get("description")), contact_email=clean.email(c.get("contact_email")) or "",
+            contact_phone=clean.text(c.get("contact_phone"))[:20],
             latitude=c.get("latitude"), longitude=c.get("longitude"), is_active=c.get("is_active", True),
             legacy_id=f"jcf:{c['id']}",
         )
@@ -130,7 +131,11 @@ def _add_phone(ctx: Run, person: Person, value, *, label: str, primary: bool, re
 def people(src, ctx: Run) -> None:
     """Every contact becomes a person, with their phones and email as contact
     details (not for signing in), their care record, a Foundation membership
-    when they were a member, and their centre."""
+    when they were an active member, and their centre.
+
+    The old portal's "member" began as "client" and its "active" as "initiate",
+    so its inactive members are people who came for consultations. The owner
+    decided (27 December 2026) that they arrive without a membership."""
     for c in src.table("members_contact"):
         if ctx.target_id("members_contact", c["id"]):
             continue
@@ -168,7 +173,9 @@ def people(src, ctx: Run) -> None:
             CareRecord.objects.create(person=person, **care)
             ctx.count("care_record")
 
-        if c.get("is_member"):
+        if c.get("is_member") and not c.get("is_active", True):
+            ctx.count("skipped: Foundation memberships of inactive contacts")
+        elif c.get("is_member"):
             memberships.import_membership(
                 person, Program.FOUNDATION, status=Membership.Status.ACTIVE, started_at=c["created_at"],
                 note=f"Imported from the JCF portal (contact {c['id']})",

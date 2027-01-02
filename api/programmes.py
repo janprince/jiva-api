@@ -295,7 +295,7 @@ def list_programmes(request, filters: Query[ProgrammeFilters], page: int = Query
     if filters.featured:
         qs = qs.order_by("-year", "-created_at")
     else:
-        qs = qs.order_by(F("starts_on").asc(nulls_last=True), "title")
+        qs = qs.order_by(F("starts_on").asc(nulls_last=True), "title", "id")  # id: a stable order for ties
     start = (page - 1) * size
     attendable, registered = rules.attendable(account), _registered_ids(account)
     items = [_card(p, attendable=attendable, registered=registered, now=now) for p in qs[start:start + size]]

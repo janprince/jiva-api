@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import UTC, datetime
 
 import pytest
 
@@ -46,7 +47,9 @@ class FakePaystack:
         data = {
             "id": next(self._ids), "reference": order.reference, "status": status,
             "amount": order.amount_minor if amount is None else amount, "currency": currency or order.currency,
-            "channel": channel, "fees": 150, "paid_at": "2026-12-05T10:00:00.000Z",
+            # Paid just now: a fixed date made "this year's gifts" tests fail after New Year.
+            "channel": channel, "fees": 150,
+            "paid_at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         }
         self.transactions[order.reference] = data
         return data

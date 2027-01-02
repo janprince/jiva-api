@@ -1,6 +1,7 @@
-"""Sends queued bulk SMS. Run it beside the web process:
+"""Sends queued bulk SMS by hand. The web process already does this by itself
+(`messaging.sender`), so nothing needs to run beside it:
 
-    python manage.py sms_worker --loop
+    python manage.py sms_worker
 
 Safe to run more than one: recipients are claimed with skip_locked.
 """

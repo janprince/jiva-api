@@ -63,6 +63,8 @@ class ConsoleSMSBackend:
         log.info("SMS to %s: %s", to, body)
 
     def send_many(self, numbers: list[str], body: str) -> dict[str, str]:
+        if not settings.DEBUG:  # never tell staff a message was sent when it was only logged
+            raise SMSNotSent("Text messages are not set up on this server (SMS_BACKEND).")
         for n in numbers:
             self.send(n, body)
         return {n: "" for n in numbers}

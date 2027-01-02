@@ -1,6 +1,6 @@
 """
-Bulk SMS rules. The staff API creates broadcasts; `manage.py sms_worker`
-sends them through `send_broadcast`.
+Bulk SMS rules. The staff API creates broadcasts; `sender`
+(or `manage.py sms_worker`, by hand) sends them through `send_broadcast`.
 
 Sending never texts a number twice by accident:
 - rows are claimed only from PENDING (locked, skip_locked, committed before

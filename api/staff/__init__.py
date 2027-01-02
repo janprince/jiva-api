@@ -29,6 +29,7 @@ from .profile_changes import router as profile_changes_router
 from .programmes import router as programmes_router
 from .publishing import router as publishing_router
 from . import library  # noqa: F401  (registers music, wallpapers and the media kit on publishing)
+from .production import router as production_router
 from .team import router as team_router
 from .testimonies import router as testimonies_router
 from .video import router as video_router
@@ -39,6 +40,7 @@ router.add_router("", team_router)
 router.add_router("", accounts_router)
 router.add_router("", people_router)
 router.add_router("", publishing_router)
+router.add_router("", production_router)
 router.add_router("", payments_router)
 router.add_router("", messaging_router)
 router.add_router("", office_router)

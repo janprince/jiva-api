@@ -46,12 +46,18 @@ decision changes.
   Add a model there rather than writing CRUD by hand; only drafts delete.
 - **Model `ValidationError` becomes 422** `{"detail": [{field, message}]}`
   (handler in `api/v1.py`), so raise it rather than returning error bodies.
+- **Browsers on other sites reach only public endpoints** (`CORS_URLS_REGEX`
+  leaves out staff, auth and me). Read a visitor's address with
+  `core.ratelimit.client_ip`, never from a header directly.
 - **Money moves only through `apps/payments/services.py`.** Prices come from
   `price`, never from the client. Every confirmation (return trip, webhook,
   office) ends in `services.confirm`, which locks the order, checks provider,
   amount and currency, records the `transaction` (unique per provider and
   provider ref) and gives the membership, all in one database transaction.
   A mismatch gives nothing and is kept on the `webhook_event` for staff.
+- **Paystack's webhook belongs to drbaffourjan.com until it moves here**, so
+  `check_payments` (every 10 minutes) confirms payments whose payer never came
+  back. Keep it running.
 - **Provider calls go through `apps/payments/providers/`** (`start_checkout`,
   `fetch`, `parse_webhook`); tests replace their `request` function with the
   fakes in `apps/payments/tests/fakes.py`, so no test reaches a provider.
@@ -75,7 +81,9 @@ decision changes.
   `send_many`). Tests replace `messaging.arkesel.request` with the `arkesel`
   fixture; an autouse fixture fails any test that would reach Arkesel.
 - **Bulk sends claim only PENDING rows** (`messaging.services`). Never resend
-  SENDING or FAILED rows automatically: they may have been delivered.
+  SENDING or FAILED rows automatically: they may have been delivered. The web
+  process sends them in a background thread (`messaging.sender`), started by
+  the staff API and on server start; no separate worker.
 - Our own emails use `apps.core.mail.send_templated` with templates in
   `templates/`; send them with `transaction.on_commit`.
 - **Public forms** (`api/forms.py`) call `limited(request, scope)` first and

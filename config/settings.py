@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.staticfiles",  # the API docs page's scripts and styles
+    "corsheaders",
     "ninja",
     "allauth",
     "allauth.account",
@@ -64,7 +65,9 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",  # first, so refusals carry the headers too
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",  # serves the API docs page's files
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -96,6 +99,24 @@ if not DEBUG:
     CSRF_COOKIE_SECURE = True
     # Opt in once HTTPS is confirmed everywhere; browsers remember it for this long.
     SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=0)
+
+# --- Browsers on our websites, and who is calling ---------------------------------
+
+# The websites whose pages may call the public endpoints from the visitor's
+# browser (exact origins, e.g. "https://www.jancosmicfoundation.org"). Empty:
+# none. No cookies or tokens are involved, and the staff, account and sign-in
+# endpoints never answer another site's pages.
+CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
+CORS_URLS_REGEX = r"^/v1/(?!staff/|auth/|me(/|$))"
+CORS_ALLOW_METHODS = ["GET", "POST", "OPTIONS"]
+CORS_ALLOW_HEADERS = ["accept", "content-type"]
+
+# The header in which the host's load balancer gives the visitor's address
+# ("X-Real-IP" on Railway, which overwrites any copy a visitor sends). Without
+# it every visitor appears to come from the load balancer and shares one form
+# limit. Set it only behind a proxy that always overwrites the header.
+TRUSTED_CLIENT_IP_HEADER = env("TRUSTED_CLIENT_IP_HEADER", default="")
+ALLAUTH_TRUSTED_CLIENT_IP_HEADER = TRUSTED_CLIENT_IP_HEADER or None  # allauth's sign-in limits
 
 # --- Database (Neon in production, local Postgres in development) -------------
 
@@ -283,8 +304,12 @@ PAYMENT_PROVIDER_FOR_CURRENCY = {"GHS": "PAYSTACK", "USD": "STRIPE"}
 # Where checkout may send people back to: exact origins (scheme://host[:port]),
 # including the mobile app's link, e.g. "https://drbaffourjan.com,jiva://payments".
 PAYMENT_RETURN_ORIGINS = env.list("PAYMENT_RETURN_ORIGINS", default=["http://localhost:3000"])
-# Donations and offerings: the smallest and largest amount, in minor units.
-GIFT_LIMITS_MINOR = {"GHS": (10_00, 100_000_00), "USD": (1_00, 10_000_00)}
+# The smallest and largest gift, in minor units: each website's own limits
+# (donations: jancosmicfoundation.org; offerings to Dr. Jan: drbaffourjan.com).
+GIFT_LIMITS_MINOR = {
+    "DONATION": {"GHS": (1_00, 50_000_00), "USD": (1_00, 10_000_00)},
+    "OFFERING": {"GHS": (10_00, 100_000_00), "USD": (1_00, 10_000_00)},
+}
 # Paystack needs an email; people who signed up with only a phone get an
 # address at this domain, which must be one of ours that accepts no mail.
 PAYMENT_FALLBACK_EMAIL_DOMAIN = env("PAYMENT_FALLBACK_EMAIL_DOMAIN", default="payments.invalid")
@@ -353,6 +378,9 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+# Django serves static files only in development. The docs page's files are the
+# only ones we have, so take them straight from their package: no collectstatic.
+WHITENOISE_USE_FINDERS = True
 
 LOGGING = {
     "version": 1,

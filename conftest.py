@@ -60,7 +60,11 @@ def _never_reach_file_storage(monkeypatch, settings):
         calls.append((method, url))
         return 204
 
+    def refuse(*args, **kwargs):
+        raise AssertionError("A test tried to reach file storage.")
+
     monkeypatch.setattr(storage, "request", fake)
+    monkeypatch.setattr(storage, "exchange", refuse)
     return calls
 
 
