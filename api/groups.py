@@ -23,12 +23,12 @@ router = Router(tags=["groups"])
 MemberStatus = GroupMember.Status
 
 
-class CentreRef(Schema):
+class GroupsCentreRef(Schema):
     id: UUID
     name: str
 
 
-class RequestOut(Schema):
+class GroupsRequestOut(Schema):
     status: str
     message: str
     requested_at: datetime
@@ -36,13 +36,13 @@ class RequestOut(Schema):
     decision_note: str = Field(description="The leader's message, on a declined request only.")
 
 
-class GroupOut(Schema):
+class GroupsGroupOut(Schema):
     id: UUID
     name: str
     description: str
     kind: str = Field(description=", ".join(GroupKind.values))
     image: str | None
-    centre: CentreRef | None
+    centre: GroupsCentreRef | None
     is_online: bool
     location: str
     meeting_weekday: int | None = Field(description="1 Monday … 7 Sunday.")
@@ -57,7 +57,7 @@ class GroupOut(Schema):
     places_left: int | None
     is_full: bool
     my_status: str | None = Field(description="PENDING, APPROVED, DECLINED, or null.")
-    my_request: RequestOut | None
+    my_request: GroupsRequestOut | None
     watching: bool
 
 
@@ -67,16 +67,16 @@ class NoteOut(Schema):
     created_at: datetime
 
 
-class GroupDetailOut(GroupOut):
+class GroupDetailOut(GroupsGroupOut):
     member_since: datetime | None
     whatsapp_link: str | None = Field(description="Members only.")
     latest_note: NoteOut | None = Field(description="Members only.")
-    similar: list[GroupOut] = Field(description="Up to three open groups of the same kind; empty for members.")
+    similar: list[GroupsGroupOut] = Field(description="Up to three open groups of the same kind; empty for members.")
 
 
 class MyGroupsOut(Schema):
-    groups: list[GroupOut] = Field(description="Groups I belong to, by name.")
-    requests: list[GroupOut] = Field(description="Requests waiting or declined, newest first.")
+    groups: list[GroupsGroupOut] = Field(description="Groups I belong to, by name.")
+    requests: list[GroupsGroupOut] = Field(description="Requests waiting or declined, newest first.")
 
 
 class FellowOut(Schema):
@@ -98,13 +98,13 @@ def out(g: CommunityGroup, m: GroupMember | None = None, watching: bool = False,
     start, end = svc.next_meeting(g, now)
     request = None
     if m is not None:
-        request = RequestOut(status=m.status, message=m.message, requested_at=m.requested_at,
+        request = GroupsRequestOut(status=m.status, message=m.message, requested_at=m.requested_at,
                              decided_at=m.decided_at,
                              decision_note=m.decision_note if m.status == MemberStatus.DECLINED else "")
     return dict(
         id=g.id, name=g.name, description=g.description, kind=g.kind,
         image=(g.image.thumbnail or None) if g.image_id else None,
-        centre=CentreRef(id=g.centre.id, name=g.centre.name) if g.centre_id else None,
+        centre=GroupsCentreRef(id=g.centre.id, name=g.centre.name) if g.centre_id else None,
         is_online=g.is_online, location=g.location, meeting_weekday=g.meeting_weekday,
         meeting_start=_hhmm(g.meeting_start), meeting_end=_hhmm(g.meeting_end), meeting_note=g.meeting_note,
         next_meeting=start, next_meeting_end=end, leader_name=g.leader_name, capacity=g.capacity,
@@ -139,7 +139,7 @@ def _fresh(group_id: UUID, person) -> dict:
     return out(g, m, GroupWatch.objects.filter(group=g, person=person).exists())
 
 
-@router.get("", response=list[GroupOut], summary="Groups")
+@router.get("", response=list[GroupsGroupOut], summary="Groups")
 def list_groups(request, kind: str | None = Query(None, description=", ".join(GroupKind.values)),
                 q: str | None = Query(None, max_length=100)):
     """Active groups by name, each with the caller's own status."""
@@ -189,7 +189,7 @@ def get_group(request, group_id: UUID):
     return data
 
 
-@router.post("/{group_id}/join", response={201: GroupOut}, summary="Ask to join")
+@router.post("/{group_id}/join", response={201: GroupsGroupOut}, summary="Ask to join")
 def join(request, group_id: UUID, body: JoinIn):
     """422 codes: `already_member`, `already_requested`, `full`."""
     person = _person(request)
@@ -197,7 +197,7 @@ def join(request, group_id: UUID, body: JoinIn):
     return Status(201, _fresh(group_id, person))
 
 
-@router.delete("/{group_id}/join", response=GroupOut, summary="Withdraw a waiting request")
+@router.delete("/{group_id}/join", response=GroupsGroupOut, summary="Withdraw a waiting request")
 def withdraw(request, group_id: UUID):
     """422 code: `not_waiting`."""
     person = _person(request)
@@ -205,7 +205,7 @@ def withdraw(request, group_id: UUID):
     return _fresh(group_id, person)
 
 
-@router.post("/{group_id}/leave", response=GroupOut, summary="Leave a group")
+@router.post("/{group_id}/leave", response=GroupsGroupOut, summary="Leave a group")
 def leave(request, group_id: UUID):
     """422 code: `not_member`. They may ask to join again."""
     person = _person(request)
@@ -213,14 +213,14 @@ def leave(request, group_id: UUID):
     return _fresh(group_id, person)
 
 
-@router.put("/{group_id}/watch", response=GroupOut, summary="Tell me when a place opens")
+@router.put("/{group_id}/watch", response=GroupsGroupOut, summary="Tell me when a place opens")
 def watch(request, group_id: UUID):
     person = _person(request)
     svc.watch(_group(group_id), person, True)
     return _fresh(group_id, person)
 
 
-@router.delete("/{group_id}/watch", response=GroupOut, summary="Stop waiting for a place")
+@router.delete("/{group_id}/watch", response=GroupsGroupOut, summary="Stop waiting for a place")
 def unwatch(request, group_id: UUID):
     person = _person(request)
     svc.watch(_group(group_id), person, False)

@@ -51,7 +51,7 @@ def visible_wallpapers(viewer: Viewer) -> list[Wallpaper]:
     return out
 
 
-class ImageOut(Schema):
+class WallpapersImageOut(Schema):
     url: str
     width: int | None
     height: int | None
@@ -63,17 +63,17 @@ class WallpaperOut(Schema):
     category: str = Field(description="COSMIC, NATURE, LIGHT or SYMBOLS.")
     visibility: str
     thumbnail: str | None = Field(description="The phone size.")
-    sizes: dict[str, ImageOut] = Field(description="PHONE, TABLET, DESKTOP: only the sizes staff uploaded.")
+    sizes: dict[str, WallpapersImageOut] = Field(description="PHONE, TABLET, DESKTOP: only the sizes staff uploaded.")
 
 
-class CategoryOut(Schema):
+class WallpapersCategoryOut(Schema):
     value: str
     label: str
     count: int
 
 
 class WallpapersOut(Schema):
-    categories: list[CategoryOut] = Field(description="Every category with a wallpaper, whatever `category` filters.")
+    categories: list[WallpapersCategoryOut] = Field(description="Every category with a wallpaper, whatever `category` filters.")
     items: list[WallpaperOut]
     media_kit_allowed: bool
 
@@ -93,7 +93,7 @@ def _wallpaper(w: Wallpaper) -> WallpaperOut:
     for name, asset in (("PHONE", w.image_phone), ("TABLET", w.image_tablet), ("DESKTOP", w.image_desktop)):
         url = _url(asset)
         if url:
-            sizes[name] = ImageOut(url=url, width=asset.width, height=asset.height)
+            sizes[name] = WallpapersImageOut(url=url, width=asset.width, height=asset.height)
     return WallpaperOut(id=w.id, title=w.title, category=w.category, visibility=w.visibility,
                         thumbnail=_url(w.image_phone), sizes=sizes)
 
@@ -107,22 +107,22 @@ def wallpapers(request, category: Wallpaper.Category | None = None):
         counts[w.category] = counts.get(w.category, 0) + 1
     shown = [w for w in visible if category is None or w.category == category]
     return WallpapersOut(
-        categories=[CategoryOut(value=value, label=label, count=counts[value])
+        categories=[WallpapersCategoryOut(value=value, label=label, count=counts[value])
                     for value, label in Wallpaper.Category.choices if counts.get(value)],
         items=[_wallpaper(w) for w in shown],
         media_kit_allowed=media_kit_allowed(viewer),
     )
 
 
-class RefusedOut(Schema):
+class WallpapersRefusedOut(Schema):
     detail: str
     code: str
 
 
-@media_kit_router.get("", response={200: list[MediaKitAssetOut], 403: RefusedOut}, summary="The media kit (members)")
+@media_kit_router.get("", response={200: list[MediaKitAssetOut], 403: WallpapersRefusedOut}, summary="The media kit (members)")
 def media_kit(request):
     if not media_kit_allowed(_viewer(request)):
-        return Status(403, RefusedOut(detail="The media kit is for members.", code="members_only"))
+        return Status(403, WallpapersRefusedOut(detail="The media kit is for members.", code="members_only"))
     rows = MediaKitAsset.objects.filter(status=PUBLISHED).select_related("file", "thumbnail")
     return [MediaKitAssetOut(id=a.id, title=a.title, description=a.description, kind=a.kind,
                              file_url=_url(a.file), thumbnail=_url(a.thumbnail), size_bytes=a.file.size_bytes)

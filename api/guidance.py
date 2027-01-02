@@ -26,15 +26,15 @@ FILTERS = {
 }
 
 
-class CategoryOut(Schema):
+class GuidanceCategoryOut(Schema):
     id: UUID
     name: str
     description: str
 
 
-class OptionsOut(Schema):
+class GuidanceOptionsOut(Schema):
     kinds: list[str]
-    categories: list[CategoryOut]
+    categories: list[GuidanceCategoryOut]
     title_max_length: int
     body_max_length: int
     reply_days: int = Field(description="The reply time to promise, in days.")
@@ -55,7 +55,7 @@ class RowOut(Schema):
     last_reply_at: datetime | None
 
 
-class RefOut(Schema):
+class GuidanceRefOut(Schema):
     id: UUID
     reference: str
     title: str
@@ -77,14 +77,14 @@ class MessageOut(Schema):
     suggested_teaching: TeachingOut | None
 
 
-class DetailOut(RowOut):
+class GuidanceDetailOut(RowOut):
     category_id: UUID | None
     with_master_at: datetime | None
     closed_at: datetime | None
     closed_by: str
     helpful: bool | None
-    follow_up_of: RefOut | None
-    follow_ups: list[RefOut]
+    follow_up_of: GuidanceRefOut | None
+    follow_ups: list[GuidanceRefOut]
     messages: list[MessageOut]
     can_add: bool
     can_withdraw: bool
@@ -93,14 +93,14 @@ class DetailOut(RowOut):
     reply_days: int
 
 
-class CountsOut(Schema):
+class GuidanceCountsOut(Schema):
     open: int
     answered: int
     closed: int
 
 
-class ListOut(Schema):
-    counts: CountsOut
+class GuidanceListOut(Schema):
+    counts: GuidanceCountsOut
     results: list[RowOut]
 
 
@@ -116,7 +116,7 @@ class BodyIn(Schema):
     body: str = Field("", max_length=20000)
 
 
-class CloseIn(Schema):
+class GuidanceCloseIn(Schema):
     helpful: bool | None = None
 
 
@@ -135,8 +135,8 @@ def _row(r: GuidanceRequest) -> dict:
                 last_reply_at=getattr(r, "last_reply", None))
 
 
-def _ref(r: GuidanceRequest) -> RefOut:
-    return RefOut(id=r.id, reference=r.reference, title=r.title, status=r.status)
+def _ref(r: GuidanceRequest) -> GuidanceRefOut:
+    return GuidanceRefOut(id=r.id, reference=r.reference, title=r.title, status=r.status)
 
 
 def _teaching(item) -> TeachingOut | None:
@@ -173,16 +173,16 @@ def _own(request, request_id: UUID) -> GuidanceRequest:
                              pk=request_id, person=_person(request))
 
 
-@router.get("/options", response=OptionsOut, summary="What a request can be")
+@router.get("/options", response=GuidanceOptionsOut, summary="What a request can be")
 def options(request):
-    return OptionsOut(kinds=list(GuidanceKind.values),
-                      categories=[CategoryOut(id=c.id, name=c.name, description=c.description)
+    return GuidanceOptionsOut(kinds=list(GuidanceKind.values),
+                      categories=[GuidanceCategoryOut(id=c.id, name=c.name, description=c.description)
                                   for c in svc.active_categories()],
                       title_max_length=GUIDANCE_TITLE_MAX, body_max_length=GUIDANCE_BODY_MAX,
                       reply_days=svc.reply_days(), attachments_enabled=False)
 
 
-@router.get("", response=ListOut, summary="My guidance requests")
+@router.get("", response=GuidanceListOut, summary="My guidance requests")
 def list_requests(request, status: str | None = Query(None, description="open, answered or closed")):
     """Most recently active first (100 at most), with how many are in each tab."""
     mine = GuidanceRequest.objects.filter(person=_person(request))
@@ -193,10 +193,10 @@ def list_requests(request, status: str | None = Query(None, description="open, a
     if status in FILTERS:
         rows = rows.filter(FILTERS[status])
     counts = mine.aggregate(**{k: Count("id", filter=q) for k, q in FILTERS.items()})
-    return ListOut(counts=CountsOut(**counts), results=[_row(r) for r in rows.order_by("-updated_at")[:100]])
+    return GuidanceListOut(counts=GuidanceCountsOut(**counts), results=[_row(r) for r in rows.order_by("-updated_at")[:100]])
 
 
-@router.post("", response={201: DetailOut}, summary="Write a request")
+@router.post("", response={201: GuidanceDetailOut}, summary="Write a request")
 def create(request, body: NewIn):
     """422 codes: `bad_kind`, `title_required`, `title_too_long`, `body_required`,
     `body_too_long`, `too_many` (five are already waiting)."""
@@ -209,7 +209,7 @@ def create(request, body: NewIn):
     return Status(201, detail(_own(request, r.id)))
 
 
-@router.get("/{request_id}", response=DetailOut, summary="One of my requests")
+@router.get("/{request_id}", response=GuidanceDetailOut, summary="One of my requests")
 def get_request(request, request_id: UUID):
     return detail(_own(request, request_id))
 
@@ -219,28 +219,28 @@ def mark_read(request, request_id: UUID):
     return ReadOut(marked=svc.mark_read(_own(request, request_id), by_staff=False))
 
 
-@router.post("/{request_id}/messages", response={201: DetailOut}, summary="Add to an open request")
+@router.post("/{request_id}/messages", response={201: GuidanceDetailOut}, summary="Add to an open request")
 def add(request, request_id: UUID, body: BodyIn):
     """422 code `closed` once it is answered or closed (ask a follow-up instead)."""
     svc.add(_own(request, request_id), body.body)
     return Status(201, detail(_own(request, request_id)))
 
 
-@router.post("/{request_id}/withdraw", response=DetailOut, summary="Withdraw a request")
+@router.post("/{request_id}/withdraw", response=GuidanceDetailOut, summary="Withdraw a request")
 def withdraw(request, request_id: UUID):
     """Until a reply arrives; 422 code `not_open` after."""
     svc.withdraw(_own(request, request_id))
     return detail(_own(request, request_id))
 
 
-@router.post("/{request_id}/close", response=DetailOut, summary="Thank you, close")
-def close(request, request_id: UUID, body: CloseIn):
+@router.post("/{request_id}/close", response=GuidanceDetailOut, summary="Thank you, close")
+def close(request, request_id: UUID, body: GuidanceCloseIn):
     """An answered request; 422 code `not_answered` otherwise."""
     svc.close(_own(request, request_id), helpful=body.helpful)
     return detail(_own(request, request_id))
 
 
-@router.post("/{request_id}/helpful", response=DetailOut, summary="Was the reply helpful")
+@router.post("/{request_id}/helpful", response=GuidanceDetailOut, summary="Was the reply helpful")
 def helpful(request, request_id: UUID, body: HelpfulIn):
     svc.set_helpful(_own(request, request_id), body.helpful)
     return detail(_own(request, request_id))

@@ -527,7 +527,7 @@ class RecordingStateOut(Schema):
     duration_sec: int | None
 
 
-class SessionOut(Schema):
+class LiveSessionOut(Schema):
     id: UUID
     slug: str
     title: str
@@ -547,7 +547,7 @@ class SessionOut(Schema):
     join: JoinStateOut
 
 
-class SessionDetailOut(SessionOut):
+class SessionDetailOut(LiveSessionOut):
     summary: str
     body: str
     language: str
@@ -613,7 +613,7 @@ def _session_detail(viewer: Viewer, event: Event) -> dict:
     )
 
 
-@sessions_router.get("", response=list[SessionOut], summary="Online sessions",
+@sessions_router.get("", response=list[LiveSessionOut], summary="Online sessions",
                      description="Upcoming (and still running) soonest first, or past most recent first.")
 def list_sessions(request, when: Literal["upcoming", "past"] = "upcoming",
                   kind: Literal["QA", "MEETING", "STUDY_CIRCLE"] | None = None):
@@ -668,11 +668,11 @@ def clear_session_rsvp(request, identifier: str):
     return _session_detail(viewer, _event(identifier))
 
 
-class JoinIn(Schema):
+class LiveJoinIn(Schema):
     opening: bool = Field(False, description="True when the app hands the member over to the meeting now.")
 
 
-class JoinOut(Schema):
+class LiveJoinOut(Schema):
     in_app: bool = Field(description="Plays in the app: open the player (`GET /v1/live/{id}`).")
     event_id: UUID
     url: str | None
@@ -681,17 +681,17 @@ class JoinOut(Schema):
     passcode: str
 
 
-@sessions_router.post("/{identifier}/join", response={200: JoinOut, 403: ErrorOut}, summary="The meeting link",
+@sessions_router.post("/{identifier}/join", response={200: LiveJoinOut, 403: ErrorOut}, summary="The meeting link",
                       description="Only for someone who may attend, inside the join window (15 minutes before "
                                   "the start until the end). 403 with `code` set to the reason otherwise.")
-def join_session(request, identifier: str, body: JoinIn):
+def join_session(request, identifier: str, body: LiveJoinIn):
     viewer, event = _viewer(request), _event(identifier)
     s = services.settings_of(event)
     try:
         ticket = services.join(viewer, event, s, content.rsvps_for(viewer, [event]).get(event.id), opening=body.opening)
     except Refused as e:
         return _refused(e)
-    return JoinOut(event_id=event.id, platform=_platform(event, s), **ticket)
+    return LiveJoinOut(event_id=event.id, platform=_platform(event, s), **ticket)
 
 
 class AttendanceIn(Schema):
@@ -721,7 +721,7 @@ class RecordingChapterOut(Schema):
 
 
 class RecordingOut(Schema):
-    session: SessionOut
+    session: LiveSessionOut
     kind: str = Field(description="REPLAY plays through the stream's player (`GET /v1/live/{id}`); EXTERNAL opens `url`.")
     url: str | None
     duration_sec: int | None

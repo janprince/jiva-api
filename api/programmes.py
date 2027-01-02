@@ -63,7 +63,7 @@ REFUSALS = {403: RefusalOut, 409: RefusalOut}
 # --- Shapes ----------------------------------------------------------------------------
 
 
-class CentreRef(Schema):
+class ProgrammesCentreRef(Schema):
     id: UUID
     slug: str
     name: str
@@ -79,7 +79,7 @@ class ProgrammeCardOut(Schema):
     audience: str = Field(description="PUBLIC, MEMBERS or STUDENTS.")
     summary: str
     cover_image: str | None
-    centre: CentreRef | None
+    centre: ProgrammesCentreRef | None
     is_online: bool
     is_featured: bool
     starts_on: date | None
@@ -157,15 +157,15 @@ class ProgrammePageOut(Schema):
     size: int
 
 
-class FacetOut(Schema):
+class ProgrammesFacetOut(Schema):
     value: str
     label: str
     count: int
 
 
 class FacetsOut(Schema):
-    types: list[FacetOut]
-    cities: list[FacetOut]
+    types: list[ProgrammesFacetOut]
+    cities: list[ProgrammesFacetOut]
     online_count: int
     total: int
 
@@ -202,7 +202,7 @@ def _card(p: Programme, *, attendable: set, registered: set, now) -> dict:
     return dict(
         id=p.id, slug=p.slug, title=p.title, year=p.year, type=p.type, audience=p.audience, summary=p.summary,
         cover_image=_image(p.cover),
-        centre=CentreRef(id=centre.id, slug=centre.slug, name=centre.name, city=centre.city) if centre else None,
+        centre=ProgrammesCentreRef(id=centre.id, slug=centre.slug, name=centre.name, city=centre.city) if centre else None,
         is_online=p.is_online, is_featured=p.is_featured, starts_on=p.starts_on, ends_on=p.ends_on, venue=p.venue,
         location=p.location, venue_address=p.venue_address, requires_payment=p.requires_payment, currency=p.currency,
         from_price_minor=rules.from_price(p), price_varies=len([t for t in p.tiers.all() if t.is_active]) > 1,
@@ -312,8 +312,8 @@ def facets(request):
         if (city or "").strip():
             cities[city.strip()] = cities.get(city.strip(), 0) + n
     return FacetsOut(
-        types=[FacetOut(value=v, label=label, count=counts.get(v, 0)) for v, label in ProgrammeType.choices],
-        cities=[FacetOut(value=c, label=c, count=n) for c, n in sorted(cities.items())],
+        types=[ProgrammesFacetOut(value=v, label=label, count=counts.get(v, 0)) for v, label in ProgrammeType.choices],
+        cities=[ProgrammesFacetOut(value=c, label=c, count=n) for c, n in sorted(cities.items())],
         online_count=qs.filter(is_online=True).count(), total=qs.count())
 
 
@@ -363,7 +363,7 @@ def get_programme(request, slug: str):
     )
 
 
-class SessionOut(Schema):
+class ProgrammesSessionOut(Schema):
     id: UUID
     start_time: str = Field(description="HH:MM")
     end_time: str | None
@@ -374,7 +374,7 @@ class SessionOut(Schema):
 
 class ScheduleDayOut(Schema):
     date: date
-    sessions: list[SessionOut]
+    sessions: list[ProgrammesSessionOut]
 
 
 class ScheduleOut(Schema):
@@ -386,14 +386,14 @@ def schedule(request, slug: str):
     programme, _ = _visible(request, slug)
     days: dict[date, list] = {}
     for s in programme.sessions.order_by("date", "start_time", "position"):
-        days.setdefault(s.date, []).append(SessionOut(
+        days.setdefault(s.date, []).append(ProgrammesSessionOut(
             id=s.id, start_time=s.start_time.strftime("%H:%M"),
             end_time=s.end_time.strftime("%H:%M") if s.end_time else None,
             title=s.title, leader=s.leader, location=s.location))
     return {"days": [{"date": d, "sessions": rows} for d, rows in days.items()]}
 
 
-class PersonIn(Schema):
+class ProgrammesPersonIn(Schema):
     full_name: str = Field("", max_length=255)
     age_group: str = Field("ADULT", description="ADULT, TEEN or CHILD (any case).")
     relationship: str = Field("", max_length=40)
@@ -404,7 +404,7 @@ class PersonIn(Schema):
 
 
 class QuoteIn(Schema):
-    participants: list[PersonIn] = Field(default_factory=list, description="Empty: `quantity` adults.")
+    participants: list[ProgrammesPersonIn] = Field(default_factory=list, description="Empty: `quantity` adults.")
     quantity: int = Field(1, ge=1, le=50)
     tier_id: UUID | None = None
 
@@ -486,12 +486,12 @@ def _check_answers(programme: Programme, answers: dict, participants: list[dict]
     return cleaned, out or None, field_errors, people_errors
 
 
-class RegisteredOut(Schema):
+class ProgrammesRegisteredOut(Schema):
     requires_payment: bool = Field(description="True: pay with POST /registrations/{reference}/pay.")
     registration: "RegistrationOut"
 
 
-@router.post("/{slug}/register", auth=bearer_auth, response={201: RegisteredOut, 422: InvalidOut, **REFUSALS},
+@router.post("/{slug}/register", auth=bearer_auth, response={201: ProgrammesRegisteredOut, 422: InvalidOut, **REFUSALS},
              summary="Register")
 def register(request, slug: str, body: RegisterIn):
     """Holds the places (and rooms) for 24 hours until paid; a free
@@ -619,7 +619,7 @@ class RegistrationOut(RegistrationSummaryOut):
     online_link: str = Field(description="Once confirmed, for online programmes.")
 
 
-RegisteredOut.model_rebuild()
+ProgrammesRegisteredOut.model_rebuild()
 
 
 class MyRegistrationsOut(Schema):

@@ -22,12 +22,12 @@ SOON_DAYS = 30
 HOLDING = VolunteerSignup.HOLDING
 
 
-class CentreRef(Schema):
+class VolunteeringCentreRef(Schema):
     id: UUID
     name: str
 
 
-class OpportunityOut(Schema):
+class VolunteeringOpportunityOut(Schema):
     id: UUID
     title: str
     description: str
@@ -35,7 +35,7 @@ class OpportunityOut(Schema):
     location: str
     commitment: str
     image: str | None
-    centre: CentreRef | None
+    centre: VolunteeringCentreRef | None
     needs_approval: bool = Field(description="A coordinator confirms each sign-up.")
     min_age: int | None
     bring: list[str]
@@ -65,7 +65,7 @@ class ShiftOut(Schema):
     my_signup: MySignupRef | None
 
 
-class OpportunityDetailOut(OpportunityOut):
+class OpportunityDetailOut(VolunteeringOpportunityOut):
     shifts: list[ShiftOut] = Field(description="Upcoming shifts, soonest first (30 at most).")
 
 
@@ -93,11 +93,11 @@ class SignupOut(Schema):
     hours: Decimal | None = Field(description="Recorded hours, once the shift is done.")
 
 
-class HomeOut(Schema):
+class VolunteeringHomeOut(Schema):
     year: int
     year_hours: Decimal = Field(description="Confirmed hours this year.")
     next_shift: SignupOut | None
-    soon: list[OpportunityOut] = Field(description="Up to three needing help in the next 30 days.")
+    soon: list[VolunteeringOpportunityOut] = Field(description="Up to three needing help in the next 30 days.")
 
 
 class HoursOut(Schema):
@@ -143,7 +143,7 @@ def opportunity_out(o: VolunteerOpportunity, now) -> dict:
     open_ = [s for s in shifts if not svc.is_full(s)]
     return dict(id=o.id, title=o.title, description=o.description, category=o.category, location=o.location,
                 commitment=o.commitment, image=(o.image.thumbnail or None) if o.image_id else None,
-                centre=CentreRef(id=o.centre.id, name=o.centre.name) if o.centre_id else None,
+                centre=VolunteeringCentreRef(id=o.centre.id, name=o.centre.name) if o.centre_id else None,
                 needs_approval=o.needs_approval, min_age=o.min_age, bring=list(o.bring or []),
                 coordinator_name=o.coordinator_name, coordinator_role=o.coordinator_role, open_shifts=len(open_),
                 places_needed=sum(svc.places_left(s) or 0 for s in open_),
@@ -204,7 +204,7 @@ def _with_shift_counts(signups) -> list:
     return signups
 
 
-@router.get("", response=HomeOut, summary="Volunteering home")
+@router.get("", response=VolunteeringHomeOut, summary="Volunteering home")
 def home(request):
     now, year = timezone.now(), timezone.localdate().year
     person = _person(request)
@@ -219,11 +219,11 @@ def home(request):
         if row["open_shifts"]:
             soon.append(row)
     soon.sort(key=lambda r: r["next_shift_at"])
-    return HomeOut(year=year, year_hours=total, next_shift=signup_out(_with_shift_counts([nxt])[0], now) if nxt else None,
+    return VolunteeringHomeOut(year=year, year_hours=total, next_shift=signup_out(_with_shift_counts([nxt])[0], now) if nxt else None,
                    soon=soon[:3])
 
 
-@router.get("/opportunities", response=list[OpportunityOut], summary="Ways to serve")
+@router.get("/opportunities", response=list[VolunteeringOpportunityOut], summary="Ways to serve")
 def opportunities(request, category: str | None = Query(None, description=", ".join(VolunteerCategory.values))):
     rows = _listed()
     if category:

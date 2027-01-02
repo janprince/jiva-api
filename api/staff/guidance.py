@@ -25,7 +25,7 @@ router = Router(tags=["staff: guidance"])
 PRIVATE = {"title", "body"}  # never copied into the audit log
 
 
-class Ref(Schema):
+class StaffGuidanceRef(Schema):
     id: UUID
     name: str
 
@@ -33,7 +33,7 @@ class Ref(Schema):
 class StaffRequestOut(Schema):
     id: UUID
     reference: str
-    person: Ref
+    person: StaffGuidanceRef
     kind: str
     category: str
     title: str
@@ -63,7 +63,7 @@ class StaffThreadOut(StaffRequestOut):
     messages: list[StaffMessageOut]
 
 
-class Filters(Schema):
+class StaffGuidanceFilters(Schema):
     status: str | None = Field(None, description=", ".join(GuidanceStatus.values) + ", or OPEN for SENT and WITH_MASTER")
     kind: str | None = None
     category_id: UUID | None = None
@@ -87,7 +87,7 @@ def _qs():
 
 
 def _out(r: GuidanceRequest) -> dict:
-    return dict(id=r.id, reference=r.reference, person=Ref(id=r.person.id, name=r.person.name), kind=r.kind,
+    return dict(id=r.id, reference=r.reference, person=StaffGuidanceRef(id=r.person.id, name=r.person.name), kind=r.kind,
                 category=r.category.name if r.category_id else "", title=r.title, status=r.status,
                 assigned_to=r.assigned_to.person.name if r.assigned_to_id else None, helpful=r.helpful,
                 unread=r.unread_total, follow_up_of=r.follow_up_of_id, created_at=r.created_at,
@@ -103,7 +103,7 @@ def _thread(request_id: UUID) -> dict:
 
 
 @router.get("/guidance", response=PageOut[StaffRequestOut], summary="Guidance requests")
-def list_requests(request, filters: Query[Filters], page: Query[PageIn]):
+def list_requests(request, filters: Query[StaffGuidanceFilters], page: Query[PageIn]):
     """Waiting longest first for open requests, otherwise most recent first."""
     require(request, Perm.GUIDANCE)
     qs = _qs()

@@ -95,7 +95,7 @@ class CauseRefOut(Schema):
     title: str
 
 
-class CardOut(Schema):
+class GivingCardOut(Schema):
     brand: str
     last4: str
 
@@ -110,7 +110,7 @@ class MonthlyOut(Schema):
     day_of_month: int
     next_charge_date: date | None
     paused_until: date | None
-    card: CardOut
+    card: GivingCardOut
     charged_automatically: bool = Field(description="False until monthly charging is built (D-400).")
     since: datetime | None
     gifts_count: int
@@ -121,7 +121,7 @@ class MonthlyEnvelope(Schema):
     monthly: MonthlyOut | None
 
 
-class MeOut(Schema):
+class GivingMeOut(Schema):
     year: int
     year_total_minor: int
     currency: str
@@ -133,7 +133,7 @@ class HomeOut(Schema):
     causes: list[CauseOut]
     causes_count: int
     standard_amounts_minor: list[int]
-    me: MeOut | None = Field(description="Signed-in people only.")
+    me: GivingMeOut | None = Field(description="Signed-in people only.")
 
 
 class PlanOut(Schema):
@@ -163,7 +163,7 @@ class GiftIn(Schema):
     is_anonymous: bool = False
 
 
-class CheckoutOut(Schema):
+class GivingCheckoutOut(Schema):
     reference: str
     checkout_url: str
     callback_url: str = Field(description="The return_url: the checkout is over when the page reaches it.")
@@ -242,14 +242,14 @@ class SummaryOut(Schema):
     name: str
 
 
-class HistoryOut(Schema):
+class GivingHistoryOut(Schema):
     year: int
     years: list[int]
     causes: list[GroupOut]
     results: list[GiftOut]
 
 
-class SentOut(Schema):
+class GivingSentOut(Schema):
     status: str
     email: str
 
@@ -275,7 +275,7 @@ class PauseIn(Schema):
     months: int
 
 
-class CancelIn(Schema):
+class GivingCancelIn(Schema):
     reason: str = Field("", description="MONEY_TIGHT, GIVING_ANOTHER_WAY, CARD_CHANGED or OTHER.")
 
 
@@ -444,7 +444,7 @@ def plans(request):
 # --- One-time gifts ------------------------------------------------------------------------
 
 
-@router.post("/gifts", response={201: CheckoutOut}, auth=optional_bearer_auth, summary="Start a gift")
+@router.post("/gifts", response={201: GivingCheckoutOut}, auth=optional_bearer_auth, summary="Start a gift")
 def start_gift(request, body: GiftIn):
     account = signed_in_account(request)
     return_url = _return_url(body.return_url)
@@ -493,7 +493,7 @@ def my_summary(request, year: int | None = None):
                 name=person.name)
 
 
-@router.get("/mine/history", response=HistoryOut, auth=bearer_auth, summary="My gifts in a year")
+@router.get("/mine/history", response=GivingHistoryOut, auth=bearer_auth, summary="My gifts in a year")
 def my_history(request, year: int | None = None, cause: str = ""):
     """`cause`: a cause id, `general` or `monthly`. Refunded gifts are listed."""
     person = _person(request)
@@ -506,7 +506,7 @@ def my_gift(request, gift_id: UUID):
     return _gift(get_object_or_404(services.mine(_person(request)), id=gift_id))
 
 
-@router.post("/mine/summary/{year}/email", response=SentOut, auth=bearer_auth,
+@router.post("/mine/summary/{year}/email", response=GivingSentOut, auth=bearer_auth,
              summary="Email my year's summary to me")
 def email_summary(request, year: int):
     """Always to the person's own email, never one the app sends."""
@@ -529,7 +529,7 @@ def my_monthly(request):
     return dict(monthly=_monthly(services.current(_person(request))))
 
 
-@router.post("/monthly", response={201: CheckoutOut}, auth=bearer_auth, summary="Start a monthly partnership")
+@router.post("/monthly", response={201: GivingCheckoutOut}, auth=bearer_auth, summary="Start a monthly partnership")
 def start_monthly(request, body: MonthlyIn):
     """Pays the first gift through checkout; the partnership starts when it
     is confirmed. Later months are not charged automatically yet (D-400)."""
@@ -572,6 +572,6 @@ def resume_monthly(request, monthly_id: UUID):
 
 
 @router.post("/monthly/{monthly_id}/cancel", response=MonthlyEnvelope, auth=bearer_auth, summary="Stop it")
-def cancel_monthly(request, monthly_id: UUID, body: CancelIn | None = None):
+def cancel_monthly(request, monthly_id: UUID, body: GivingCancelIn | None = None):
     gift = services.cancel_monthly(_my_monthly(request, monthly_id), body.reason if body else "")
     return dict(monthly=_monthly(gift))

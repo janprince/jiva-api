@@ -85,7 +85,7 @@ class TeachingEntryOut(Schema):
     audio_url: str | None
 
 
-class EntryOut(Schema):
+class MusicEntryOut(Schema):
     id: UUID = Field(description="The entry's own id, for removing and reordering.")
     kind: str = Field(description="TRACK or TEACHING.")
     position: int
@@ -114,7 +114,7 @@ class PlaylistOut(Schema):
 
 
 class PlaylistDetailOut(PlaylistOut):
-    items: list[EntryOut]
+    items: list[MusicEntryOut]
 
 
 class PlaylistAddOut(PlaylistDetailOut):
@@ -137,7 +137,7 @@ class PlaylistPatch(Schema):
     description: str | None = Field(None, max_length=2000)
 
 
-class EntryIn(Schema):
+class MusicEntryIn(Schema):
     kind: Literal["TRACK", "TEACHING"]
     id: UUID = Field(description="The track's or teaching's id.")
 
@@ -213,10 +213,10 @@ def _playlist(viewer: Viewer, p: Playlist, *, saved: set, saved_tracks: set | No
         saved_tracks = saved_tracks if saved_tracks is not None else services.saved_track_ids(
             viewer, [e.track for e in entries if e.track_id])
         out["items"] = [
-            EntryOut(id=e.id, position=e.position, kind="TRACK", teaching=None,
+            MusicEntryOut(id=e.id, position=e.position, kind="TRACK", teaching=None,
                      track=TrackOut(**_track(viewer, e.track, saved_tracks)))
             if e.track_id else
-            EntryOut(id=e.id, position=e.position, kind="TEACHING", track=None,
+            MusicEntryOut(id=e.id, position=e.position, kind="TEACHING", track=None,
                      teaching=_teaching(viewer, e.content_item))
             for e in entries
         ]
@@ -384,7 +384,7 @@ def unsave_playlist(request, playlist_id: UUID):
 
 @router.post("/playlists/{uuid:playlist_id}/items", response={201: PlaylistAddOut, 200: PlaylistAddOut},
              auth=bearer_auth, summary="Add a track or teaching to my playlist")
-def add_entry(request, playlist_id: UUID, body: EntryIn):
+def add_entry(request, playlist_id: UUID, body: MusicEntryIn):
     """Adds to the end (201). Already there: the playlist unchanged, `added:
     false` (200). 409 when the playlist is full."""
     viewer, playlist = _own(request, playlist_id)

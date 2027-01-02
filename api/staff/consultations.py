@@ -36,7 +36,7 @@ class PersonRef(Schema):
     phone: str | None
 
 
-class CentreRef(Schema):
+class StaffConsultationsCentreRef(Schema):
     id: UUID
     name: str
 
@@ -47,7 +47,7 @@ class ConsultationOut(Schema):
     status: str = Field(..., description="REQUESTED, PROPOSED, SCHEDULED, DONE or CANCELLED")
     source: str = Field(..., description="FORM (website), APP or OFFICE")
     mode: str
-    centre: CentreRef | None
+    centre: StaffConsultationsCentreRef | None
     scheduled_for: date | None
     starts_at: datetime | None = Field(..., description="The booked time; empty for a booking by day only.")
     requested_start: datetime | None = Field(..., description="The time the member asked for (a request, or a move "
@@ -81,7 +81,7 @@ class ConsultationOut(Schema):
     created_at: datetime
 
 
-class HistoryOut(Schema):
+class StaffConsultationsHistoryOut(Schema):
     kind: str
     actor: str
     staff: str | None
@@ -91,7 +91,7 @@ class HistoryOut(Schema):
 
 class DetailOut(ConsultationOut):
     removable: bool = Field(..., description="Spam: can be deleted with the person the form made.")
-    history: list[HistoryOut]
+    history: list[StaffConsultationsHistoryOut]
 
 
 class ActionOut(ConsultationOut):
@@ -103,7 +103,7 @@ def _out(c: Consultation, **extra) -> dict:
     return dict(
         id=c.id, person=PersonRef(id=c.person.id, name=c.person.name, phone=rules.main_phone(c.person)),
         status=c.status, source=c.source, mode=c.mode,
-        centre=CentreRef(id=c.centre.id, name=c.centre.name) if c.centre else None, scheduled_for=c.scheduled_for,
+        centre=StaffConsultationsCentreRef(id=c.centre.id, name=c.centre.name) if c.centre else None, scheduled_for=c.scheduled_for,
         starts_at=c.starts_at, requested_start=c.requested_start,
         needs_office=c.requested_start is not None and c.status in (Consultation.Status.REQUESTED,
                                                                       Consultation.Status.SCHEDULED),
@@ -122,8 +122,8 @@ def _qs():
     return Consultation.objects.select_related("person", "handled_by__person", "centre")
 
 
-def _history(c: Consultation) -> list[HistoryOut]:
-    return [HistoryOut(kind=e.kind, actor=e.actor, staff=e.staff.person.name if e.staff else None, at=e.created_at,
+def _history(c: Consultation) -> list[StaffConsultationsHistoryOut]:
+    return [StaffConsultationsHistoryOut(kind=e.kind, actor=e.actor, staff=e.staff.person.name if e.staff else None, at=e.created_at,
                        starts_at=e.starts_at)
             for e in ConsultationEvent.objects.filter(consultation=c).select_related("staff__person")]
 

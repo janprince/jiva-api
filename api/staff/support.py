@@ -91,7 +91,7 @@ def edit_support_settings(request, body: SupportSettingsIn):
 # --- Problem reports ---------------------------------------------------------------------------------
 
 
-class PersonRef(Schema):
+class StaffSupportPersonRef(Schema):
     id: UUID
     name: str
 
@@ -99,7 +99,7 @@ class PersonRef(Schema):
 class StaffProblemOut(Schema):
     id: UUID
     reference: str
-    person: PersonRef | None = Field(description="Null for a guest.")
+    person: StaffSupportPersonRef | None = Field(description="Null for a guest.")
     category: str
     details: str
     status: str
@@ -178,7 +178,7 @@ def answer_problem(request, report_id: UUID, body: AnswerIn):
 
 class StaffPrivacyOut(Schema):
     id: UUID
-    person: PersonRef
+    person: StaffSupportPersonRef
     kind: str
     status: str
     reason: str
@@ -226,7 +226,7 @@ def get_privacy(request, request_id: UUID):
     return _privacy_out(get_object_or_404(_privacy_qs(), id=request_id))
 
 
-class NoteIn(Schema):
+class StaffSupportNoteIn(Schema):
     note: str = Field("", max_length=2000)
 
 
@@ -253,14 +253,14 @@ def start_privacy(request, request_id: UUID):
              description="An export is emailed to them as a JSON file. A deletion closes their app account: "
                          "switched off, signed out everywhere, sign-in emails and Google links and the photo "
                          "removed; their record, payments and history stay (archive or anonymise them by hand).")
-def complete_privacy(request, request_id: UUID, body: NoteIn):
+def complete_privacy(request, request_id: UUID, body: StaffSupportNoteIn):
     return _decide_privacy(request, request_id, "complete",
                            lambda r: privacy.complete(r, staff=request.user, note=body.note))
 
 
 @router.post("/privacy-requests/{request_id}/decline", response=StaffPrivacyOut, summary="Decline, saying why",
              description="They are emailed the note.")
-def decline_privacy(request, request_id: UUID, body: NoteIn):
+def decline_privacy(request, request_id: UUID, body: StaffSupportNoteIn):
     return _decide_privacy(request, request_id, "decline",
                            lambda r: privacy.decline(r, staff=request.user, note=body.note))
 
@@ -271,7 +271,7 @@ def decline_privacy(request, request_id: UUID, body: NoteIn):
 class StaffCertificateOut(Schema):
     id: UUID
     code: str
-    person: PersonRef
+    person: StaffSupportPersonRef
     kind: str
     title: str
     context_title: str
@@ -318,7 +318,7 @@ def list_certificates(request, filters: Query[CertificateFilters], page: Query[P
     return paginate(qs.order_by("-issued_at"), page, _cert_out)
 
 
-class IssueIn(Schema):
+class StaffSupportIssueIn(Schema):
     person_id: UUID
     level: str | None = Field(None, description="BEGINNER, INTERMEDIATE or ADVANCED: a level certificate.")
     course_id: UUID | None = Field(None, description="Or a course (usually issued when they finish it).")
@@ -326,7 +326,7 @@ class IssueIn(Schema):
 
 @router.post("/certificates", response={201: StaffCertificateOut}, summary="Issue a certificate",
              description="Send `level` or `course_id`. 409 when they already have one for it.")
-def issue_certificate(request, body: IssueIn):
+def issue_certificate(request, body: StaffSupportIssueIn):
     from apps.learning.models import Course
     from apps.people.models import Person
 

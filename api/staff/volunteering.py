@@ -28,7 +28,7 @@ router = Router(tags=["staff: volunteering"])
 P = Perm.VOLUNTEERING
 
 
-class Ref(Schema):
+class StaffVolunteeringRef(Schema):
     id: UUID
     name: str
 
@@ -37,7 +37,7 @@ class OpportunityRow(Schema):
     id: UUID
     title: str
     category: str
-    centre: Ref | None
+    centre: StaffVolunteeringRef | None
     needs_approval: bool
     show_in_app: bool
     is_active: bool
@@ -46,7 +46,7 @@ class OpportunityRow(Schema):
 
 class StaffShiftOut(Schema):
     id: UUID
-    opportunity: Ref
+    opportunity: StaffVolunteeringRef
     starts_at: datetime
     ends_at: datetime
     capacity: int | None
@@ -79,7 +79,7 @@ class ShiftPatch(Schema):
 
 class SignupRow(Schema):
     id: UUID
-    person: Ref
+    person: StaffVolunteeringRef
     status: str
     needs_transport: bool
     created_at: datetime
@@ -92,14 +92,14 @@ class CompleteIn(Schema):
     absent: list[UUID] = Field(default_factory=list, description="Sign-ups of confirmed people who did not come.")
 
 
-class CountOut(Schema):
+class StaffVolunteeringCountOut(Schema):
     count: int
 
 
 class StaffHoursOut(Schema):
     id: UUID
-    person: Ref
-    opportunity: Ref | None
+    person: StaffVolunteeringRef
+    opportunity: StaffVolunteeringRef | None
     title: str
     date: date
     hours: Decimal
@@ -138,22 +138,22 @@ def _shifts(request):
 
 
 def _shift_out(s: VolunteerShift) -> dict:
-    return dict(id=s.id, opportunity=Ref(id=s.opportunity.id, name=s.opportunity.title), starts_at=s.starts_at,
+    return dict(id=s.id, opportunity=StaffVolunteeringRef(id=s.opportunity.id, name=s.opportunity.title), starts_at=s.starts_at,
                 ends_at=s.ends_at, capacity=s.capacity, taken=s.taken, note=s.note, meeting_point=s.meeting_point,
                 transport_note=s.transport_note, is_cancelled=s.is_cancelled, completed_at=s.completed_at)
 
 
 def _signup_out(su: VolunteerSignup) -> dict:
     hours = getattr(su, "service_hours", None)
-    return dict(id=su.id, person=Ref(id=su.person.id, name=su.person.name), status=su.status,
+    return dict(id=su.id, person=StaffVolunteeringRef(id=su.person.id, name=su.person.name), status=su.status,
                 needs_transport=su.needs_transport, created_at=su.created_at, decided_at=su.decided_at,
                 decided_by=su.decided_by.person.name if su.decided_by_id else None,
                 hours=hours.hours if hours else None)
 
 
 def _hours_out(h: ServiceHours) -> dict:
-    return dict(id=h.id, person=Ref(id=h.person.id, name=h.person.name),
-                opportunity=Ref(id=h.opportunity.id, name=h.opportunity.title) if h.opportunity_id else None,
+    return dict(id=h.id, person=StaffVolunteeringRef(id=h.person.id, name=h.person.name),
+                opportunity=StaffVolunteeringRef(id=h.opportunity.id, name=h.opportunity.title) if h.opportunity_id else None,
                 title=h.title, date=h.date, hours=h.hours, note=h.note, source=h.source, status=h.status,
                 decided_by=h.decided_by.person.name if h.decided_by_id else None, decided_at=h.decided_at,
                 created_at=h.created_at)
@@ -163,7 +163,7 @@ def _hours_out(h: ServiceHours) -> dict:
 def opportunities(request):
     now = timezone.now()
     return [OpportunityRow(id=o.id, title=o.title, category=o.category,
-                           centre=Ref(id=o.centre.id, name=o.centre.name) if o.centre_id else None,
+                           centre=StaffVolunteeringRef(id=o.centre.id, name=o.centre.name) if o.centre_id else None,
                            needs_approval=o.needs_approval, show_in_app=o.show_in_app, is_active=o.is_active,
                            upcoming_shifts=o.shifts.filter(is_cancelled=False, starts_at__gt=now).count())
             for o in _opportunities(request).order_by("title")]
@@ -228,7 +228,7 @@ def cancel_shift(request, shift_id: UUID):
     return _shift_out(_shifts(request).get(pk=s.pk))
 
 
-@router.post("/volunteering/shifts/{shift_id}/complete", response=CountOut, summary="Mark a shift done")
+@router.post("/volunteering/shifts/{shift_id}/complete", response=StaffVolunteeringCountOut, summary="Mark a shift done")
 def complete_shift(request, shift_id: UUID, body: CompleteIn):
     """Records confirmed hours for everyone confirmed who came. Returns how
     many entries were recorded."""
@@ -238,7 +238,7 @@ def complete_shift(request, shift_id: UUID, body: CompleteIn):
         made = svc.complete_shift(s, request.user, set(body.absent))
         s.refresh_from_db()
         audit.record(request, "volunteer_shift.complete", s, before=before, after=audit.snapshot(s))
-    return CountOut(count=len(made))
+    return StaffVolunteeringCountOut(count=len(made))
 
 
 @router.get("/volunteering/shifts/{shift_id}/signups", response=list[SignupRow], summary="Who signed up")

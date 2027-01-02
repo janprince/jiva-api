@@ -88,7 +88,7 @@ class GroupPatch(Schema):
     is_active: bool | None = None
 
 
-class MemberOut(Schema):
+class StaffGroupsMemberOut(Schema):
     id: UUID
     person: Ref
     status: str
@@ -103,19 +103,19 @@ class DeclineIn(Schema):
     note: str = Field("", max_length=500, description="Shown to the person in the app.")
 
 
-class NoteIn(Schema):
+class StaffGroupsNoteIn(Schema):
     body: str = Field(..., max_length=1000)
     author_name: str = Field("", max_length=120, description="Defaults to the group's leader name.")
 
 
-class NoteOut(Schema):
+class StaffGroupsNoteOut(Schema):
     id: UUID
     body: str
     author_name: str
     created_at: datetime
 
 
-class Filters(Schema):
+class StaffGroupsFilters(Schema):
     centre_id: UUID | None = None
     kind: str | None = None
     is_active: bool | None = None
@@ -168,7 +168,7 @@ def _save(request, g: CommunityGroup, data: dict, action: str) -> dict:
 
 
 @router.get("/groups", response=PageOut[StaffGroupOut], summary="Groups")
-def list_groups(request, filters: Query[Filters], page: Query[PageIn]):
+def list_groups(request, filters: Query[StaffGroupsFilters], page: Query[PageIn]):
     qs = _scoped(request)
     for field in ("centre_id", "kind", "is_active"):
         if (value := getattr(filters, field)) is not None:
@@ -198,7 +198,7 @@ def edit_group(request, group_id: UUID, body: GroupPatch):
     return _save(request, g, body.dict(exclude_unset=True), "community_group.edit")
 
 
-@router.get("/groups/{group_id}/members", response=list[MemberOut], summary="Requests and members")
+@router.get("/groups/{group_id}/members", response=list[StaffGroupsMemberOut], summary="Requests and members")
 def group_members(request, group_id: UUID, status: str | None = Query(None, description="PENDING, APPROVED, DECLINED")):
     g = get_object_or_404(_scoped(request), pk=group_id)
     qs = g.members.select_related("person", "decided_by__person")
@@ -221,13 +221,13 @@ def _decide(request, member_id: UUID, action: str, change) -> dict:
     return _member_out(GroupMember.objects.select_related("person", "decided_by__person").get(pk=m.pk))
 
 
-@router.post("/group-members/{member_id}/approve", response=MemberOut, summary="Approve a request")
+@router.post("/group-members/{member_id}/approve", response=StaffGroupsMemberOut, summary="Approve a request")
 def approve(request, member_id: UUID):
     """422 code `full` when the group has no place."""
     return _decide(request, member_id, "approve", lambda m: svc.approve(m, request.user))
 
 
-@router.post("/group-members/{member_id}/decline", response=MemberOut, summary="Decline a request")
+@router.post("/group-members/{member_id}/decline", response=StaffGroupsMemberOut, summary="Decline a request")
 def decline(request, member_id: UUID, body: DeclineIn):
     return _decide(request, member_id, "decline", lambda m: svc.decline(m, request.user, body.note))
 
@@ -242,13 +242,13 @@ def remove(request, member_id: UUID):
     return Status(204, None)
 
 
-@router.get("/groups/{group_id}/notes", response=list[NoteOut], summary="Leader notes")
+@router.get("/groups/{group_id}/notes", response=list[StaffGroupsNoteOut], summary="Leader notes")
 def notes(request, group_id: UUID):
     return list(get_object_or_404(_scoped(request), pk=group_id).notes.all()[:50])
 
 
-@router.post("/groups/{group_id}/notes", response={201: NoteOut}, summary="Post a note to members")
-def post_note(request, group_id: UUID, body: NoteIn):
+@router.post("/groups/{group_id}/notes", response={201: StaffGroupsNoteOut}, summary="Post a note to members")
+def post_note(request, group_id: UUID, body: StaffGroupsNoteIn):
     """Members see the latest note on the group's page."""
     g = get_object_or_404(_scoped(request), pk=group_id)
     with transaction.atomic():

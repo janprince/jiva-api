@@ -32,7 +32,7 @@ class PublicOut(Schema):
     health_note: bool = Field(description='Show "A personal experience, not medical advice".')
 
 
-class FeedOut(Schema):
+class TestimoniesFeedOut(Schema):
     results: list[PublicOut]
     next_page: int | None
 
@@ -48,7 +48,7 @@ class MineOut(PublicOut):
     can_withdraw: bool
 
 
-class NewIn(Schema):
+class TestimoniesNewIn(Schema):
     title: str = Field("", max_length=1000)
     body: str = Field("", max_length=20000)
     theme: str = ""
@@ -82,7 +82,7 @@ def _own(request, testimony_id: UUID) -> Testimony:
                              person=signed_in_account(request).person)
 
 
-@router.get("", response=FeedOut, auth=optional_bearer_auth, summary="Published testimonies")
+@router.get("", response=TestimoniesFeedOut, auth=optional_bearer_auth, summary="Published testimonies")
 def feed(request, theme: str | None = Query(None, description=", ".join(TestimonyTheme.values)),
          page: int = Query(1, ge=1)):
     """Newest first, 30 a page."""
@@ -91,11 +91,11 @@ def feed(request, theme: str | None = Query(None, description=", ".join(Testimon
         rows = rows.filter(theme=theme.upper())
     start = (page - 1) * PAGE
     chunk = list(rows[start:start + PAGE + 1])
-    return FeedOut(results=[public(t) for t in chunk[:PAGE]], next_page=page + 1 if len(chunk) > PAGE else None)
+    return TestimoniesFeedOut(results=[public(t) for t in chunk[:PAGE]], next_page=page + 1 if len(chunk) > PAGE else None)
 
 
 @router.post("", response={201: MineOut}, summary="Share a testimony")
-def submit(request, body: NewIn):
+def submit(request, body: TestimoniesNewIn):
     """422 codes: `consent_required`, `bad_title`, `bad_body`, `bad_name`."""
     t = svc.submit(signed_in_account(request).person, title=body.title, body=body.body, theme=body.theme,
                    name_display=body.name_display, website_consent=body.website_consent, consent=body.consent)

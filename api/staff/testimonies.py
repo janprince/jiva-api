@@ -21,15 +21,15 @@ from .base import PageIn, PageOut, paginate, require
 router = Router(tags=["staff: testimonies"])
 
 
-class Ref(Schema):
+class StaffTestimoniesRef(Schema):
     id: UUID
     name: str
 
 
 class StaffTestimonyOut(Schema):
     id: UUID
-    person: Ref | None
-    centre: Ref | None
+    person: StaffTestimoniesRef | None
+    centre: StaffTestimoniesRef | None
     title: str
     body: str
     theme: str
@@ -47,7 +47,7 @@ class StaffTestimonyOut(Schema):
     created_at: datetime
 
 
-class Filters(Schema):
+class StaffTestimoniesFilters(Schema):
     status: str | None = Field(None, description=", ".join(TestimonyStatus.values))
     theme: str | None = None
     website_consent: bool | None = None
@@ -63,7 +63,7 @@ class PublishIn(Schema):
     health_note: bool | None = Field(None, description='Show "A personal experience, not medical advice".')
 
 
-class DeclineIn(Schema):
+class StaffTestimoniesDeclineIn(Schema):
     reason: str = Field("", max_length=500, description="Shown to the writer.")
 
 
@@ -72,8 +72,8 @@ def _qs():
 
 
 def _out(t: Testimony) -> dict:
-    return dict(id=t.id, person=Ref(id=t.person.id, name=t.person.name) if t.person_id else None,
-                centre=Ref(id=t.centre.id, name=t.centre.name) if t.centre_id else None, title=t.title, body=t.body,
+    return dict(id=t.id, person=StaffTestimoniesRef(id=t.person.id, name=t.person.name) if t.person_id else None,
+                centre=StaffTestimoniesRef(id=t.centre.id, name=t.centre.name) if t.centre_id else None, title=t.title, body=t.body,
                 theme=t.theme, status=t.status, name_display=t.name_display, author_name=t.author_name,
                 website_consent=t.website_consent, suggested_body=t.suggested_body, editor_note=t.editor_note,
                 writer_kept_original=t.writer_kept_original, decline_reason=t.decline_reason,
@@ -82,7 +82,7 @@ def _out(t: Testimony) -> dict:
 
 
 @router.get("/testimonies", response=PageOut[StaffTestimonyOut], summary="Testimonies from the app")
-def list_testimonies(request, filters: Query[Filters], page: Query[PageIn]):
+def list_testimonies(request, filters: Query[StaffTestimoniesFilters], page: Query[PageIn]):
     """Waiting ones (SUBMITTED, IN_REVIEW) oldest first; otherwise newest first."""
     require(request, Perm.CONTENT)
     qs = _qs()
@@ -135,6 +135,6 @@ def publish(request, testimony_id: UUID, body: PublishIn):
 
 
 @router.post("/testimonies/{testimony_id}/decline", response=StaffTestimonyOut, summary="Decline")
-def decline(request, testimony_id: UUID, body: DeclineIn):
+def decline(request, testimony_id: UUID, body: StaffTestimoniesDeclineIn):
     """Also takes down a published one. 422 code `closed`."""
     return _act(request, testimony_id, "decline", lambda t: svc.decline(t, request.user, body.reason))

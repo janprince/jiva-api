@@ -31,12 +31,12 @@ def _image(asset) -> str | None:
     return (asset.thumbnail or None) if asset else None
 
 
-class CourseRefOut(Schema):
+class ProgressCourseRefOut(Schema):
     slug: str
     title: str
 
 
-class EntryOut(Schema):
+class ProgressEntryOut(Schema):
     """A teaching or course lesson with the viewer's progress. Never carries
     a body or a playable id."""
 
@@ -47,7 +47,7 @@ class EntryOut(Schema):
     title: str
     summary: str
     channel: str | None = Field(description="Items only.")
-    course: CourseRefOut | None = Field(description="Lessons only.")
+    course: ProgressCourseRefOut | None = Field(description="Lessons only.")
     media_kind: str | None = Field(description="VIDEO or AUDIO; null when it is text only.")
     thumbnail: str | None
     duration_sec: int | None
@@ -57,7 +57,7 @@ class EntryOut(Schema):
     last_viewed_at: datetime | None
 
 
-class CourseProgressOut(Schema):
+class ProgressCourseProgressOut(Schema):
     id: UUID
     slug: str
     title: str
@@ -67,7 +67,7 @@ class CourseProgressOut(Schema):
     completed_count: int
     status: str = Field(description="NOT_STARTED, IN_PROGRESS or COMPLETED.")
     locked: bool
-    current_lesson: EntryOut | None = Field(description="The first lesson not finished, in the course's order.")
+    current_lesson: ProgressEntryOut | None = Field(description="The first lesson not finished, in the course's order.")
     last_viewed_at: datetime | None
 
 
@@ -81,7 +81,7 @@ class CourseCardOut(Schema):
     locked: bool
 
 
-class SummaryOut(Schema):
+class ProgressSummaryOut(Schema):
     completed_lessons: int
     completed_items: int
     completed_courses: int
@@ -90,17 +90,17 @@ class SummaryOut(Schema):
     total_seconds: int = Field(description="Time watched or listened, all told.")
 
 
-class HubOut(Schema):
-    summary: SummaryOut
-    resume: EntryOut | None = Field(description="The one thing to open now.")
-    in_progress: list[EntryOut] = Field(description="Started and unfinished, newest first; both kinds.")
-    courses: list[CourseProgressOut] = Field(description="Courses with progress, most recent first.")
-    up_next: list[EntryOut] = Field(description="Unfinished lessons of those courses, in order.")
+class ProgressHubOut(Schema):
+    summary: ProgressSummaryOut
+    resume: ProgressEntryOut | None = Field(description="The one thing to open now.")
+    in_progress: list[ProgressEntryOut] = Field(description="Started and unfinished, newest first; both kinds.")
+    courses: list[ProgressCourseProgressOut] = Field(description="Courses with progress, most recent first.")
+    up_next: list[ProgressEntryOut] = Field(description="Unfinished lessons of those courses, in order.")
     recommended: list[CourseCardOut] = Field(description="Published courses not started yet.")
 
 
-class HistoryOut(Schema):
-    items: list[EntryOut]
+class ProgressHistoryOut(Schema):
+    items: list[ProgressEntryOut]
     next_offset: int | None
 
 
@@ -108,15 +108,15 @@ class ClearedOut(Schema):
     hidden: int
 
 
-def _entry(e: Entry) -> EntryOut:
+def _entry(e: Entry) -> ProgressEntryOut:
     media = e.media
     obj = e.obj
     is_item = e.kind == ITEM
     cover = obj.cover if is_item else None
-    return EntryOut(
+    return ProgressEntryOut(
         kind=e.kind, id=obj.id, slug=obj.slug, title=obj.title, summary=obj.summary,
         channel=obj.channel.code if is_item else None,
-        course=None if is_item else CourseRefOut(slug=obj.course.slug, title=obj.course.title),
+        course=None if is_item else ProgressCourseRefOut(slug=obj.course.slug, title=obj.course.title),
         media_kind=media.kind if media else None,
         thumbnail=_image(media) or _image(cover),
         duration_sec=media.duration_sec if media else None,
@@ -124,9 +124,9 @@ def _entry(e: Entry) -> EntryOut:
     )
 
 
-def _course(s: CourseState) -> CourseProgressOut:
+def _course(s: CourseState) -> ProgressCourseProgressOut:
     c, current = s.course, s.current
-    return CourseProgressOut(
+    return ProgressCourseProgressOut(
         id=c.id, slug=c.slug, title=c.title, subtitle=c.subtitle, cover_image=_image(c.cover),
         lesson_count=len(s.lessons), completed_count=s.completed_count, status=s.status, locked=s.locked,
         current_lesson=_entry(current) if current else None, last_viewed_at=s.last_viewed_at,
@@ -144,7 +144,7 @@ class HubFilters(Schema):
     kind: Literal["VIDEO", "AUDIO", "WRITTEN"] | None = Field(None, description="Only lessons of this kind in up_next.")
 
 
-@router.get("", response=HubOut, summary="My learning: continue, courses, what is next, a summary")
+@router.get("", response=ProgressHubOut, summary="My learning: continue, courses, what is next, a summary")
 def hub(request, filters: Query[HubFilters]):
     viewer = _viewer(request)
     states = history.active_courses(viewer)
@@ -155,8 +155,8 @@ def hub(request, filters: Query[HubFilters]):
         next_up = [e for e in next_up if _kind_of(e) == filters.kind]
     resume = history.resume(states, started)
     recommended = history.recommended_courses(viewer, states)
-    return HubOut(
-        summary=SummaryOut(**history.summary(viewer, states)),
+    return ProgressHubOut(
+        summary=ProgressSummaryOut(**history.summary(viewer, states)),
         resume=_entry(resume) if resume else None,
         in_progress=[_entry(e) for e in started],
         courses=[_course(s) for s in shown],
@@ -169,13 +169,13 @@ def hub(request, filters: Query[HubFilters]):
     )
 
 
-@router.get("/history", response=HistoryOut, summary="Viewing and listening history, newest first")
+@router.get("/history", response=ProgressHistoryOut, summary="Viewing and listening history, newest first")
 def my_history(request, offset: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100)):
     """Teachings and lessons played, newest first. One taken out (or a
     cleared history) stays out until played again; progress is kept."""
     viewer = _viewer(request)
     rows, next_offset = history.history(viewer, offset=offset, limit=limit)
-    return HistoryOut(items=[_entry(e) for e in rows], next_offset=next_offset)
+    return ProgressHistoryOut(items=[_entry(e) for e in rows], next_offset=next_offset)
 
 
 @router.delete("/history/items/{item_id}", response={204: None}, summary="Take a teaching out of history")

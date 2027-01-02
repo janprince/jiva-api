@@ -65,9 +65,16 @@ def _schemas(model: type[models.Model]):
     names = {f.name for f in model._meta.concrete_fields}
     read_only = [name for name in READ_ONLY if name in names]
     optional = [name for name in FILLED_IN.get(model, ("slug",)) if name in names]
+    patch = make("Patch", exclude=read_only, fields_optional="__all__")
+    # An edit changes only the fields sent, so a field left out keeps its
+    # value: no defaults here, or clients built from the OpenAPI document
+    # would think they must send them (and could reset them by doing so).
+    for field in patch.model_fields.values():
+        field.default = None
+    patch.model_rebuild(force=True)
     return (
         make("In", exclude=read_only, **({"fields_optional": optional} if optional else {})),
-        make("Patch", exclude=read_only, fields_optional="__all__"),
+        patch,
         make("Out", fields="__all__"),
     )
 

@@ -100,7 +100,7 @@ class ProductDetailOut(ProductOut):
     images: list[ImageOut]
 
 
-class CategoryOut(Schema):
+class ShopCategoryOut(Schema):
     id: UUID
     slug: str
     name: str
@@ -110,8 +110,8 @@ class CategoryOut(Schema):
     pickup_only: bool
 
 
-class HomeOut(Schema):
-    categories: list[CategoryOut]
+class ShopHomeOut(Schema):
+    categories: list[ShopCategoryOut]
     popular: list[ProductOut]
     buy_again: list[ProductOut] = Field(description="Signed-in people: what they bought before.")
 
@@ -143,7 +143,7 @@ class PickupOut(Schema):
     is_mine: bool
 
 
-class OptionsOut(Schema):
+class ShopOptionsOut(Schema):
     zones: list[ZoneOut]
     pickup_centres: list[PickupOut] = Field(description="The person's own centre first.")
     hold_minutes: int
@@ -155,14 +155,14 @@ class LineIn(Schema):
     quantity: int
 
 
-class QuoteIn(Schema):
+class ShopQuoteIn(Schema):
     lines: list[LineIn]
     fulfilment: str = Field("", description="DELIVERY or PICKUP")
     region: str = ""
     pickup_centre_id: UUID | None = None
 
 
-class QuoteLineOut(Schema):
+class ShopQuoteLineOut(Schema):
     variant_id: str
     product_id: UUID | None
     slug: str
@@ -177,8 +177,8 @@ class QuoteLineOut(Schema):
     state: str = Field(description="OK, SHORT or UNAVAILABLE.")
 
 
-class QuoteOut(Schema):
-    lines: list[QuoteLineOut]
+class ShopQuoteOut(Schema):
+    lines: list[ShopQuoteLineOut]
     subtotal_minor: int
     delivery_fee_minor: int
     total_minor: int
@@ -190,7 +190,7 @@ class QuoteOut(Schema):
     problems: list[str] = Field(description="OUT_OF_STOCK, FRESH_PICKUP_ONLY, NO_DELIVERY_ZONE, NO_PICKUP_POINT…")
 
 
-class OrderIn(QuoteIn):
+class ShopOrderIn(ShopQuoteIn):
     name: str = Field("", max_length=120)
     email: str = Field("", max_length=254)
     phone: str = Field("", max_length=40)
@@ -222,7 +222,7 @@ class AddressOut(Schema):
     ghanapost_gps: str
 
 
-class PaymentOut(Schema):
+class ShopPaymentOut(Schema):
     channel: str
     last4: str
 
@@ -238,7 +238,7 @@ class StepOut(Schema):
     at: datetime | None
 
 
-class OrderOut(Schema):
+class ShopOrderOut(Schema):
     reference: str
     status: str
     fulfilment: str
@@ -261,7 +261,7 @@ class OrderOut(Schema):
     pickup_code: str = Field(description="Once it is ready for pickup.")
     held_until: date | None
     receipt_number: str
-    payment: PaymentOut | None
+    payment: ShopPaymentOut | None
     rider: RiderOut | None
     steps: list[StepOut]
     can_cancel: bool
@@ -273,14 +273,14 @@ class OrderOut(Schema):
 
 
 class OrdersOut(Schema):
-    results: list[OrderOut]
+    results: list[ShopOrderOut]
 
 
-class PayIn(Schema):
+class ShopPayIn(Schema):
     return_url: str = Field(..., max_length=500)
 
 
-class PayOut(Schema):
+class ShopPayOut(Schema):
     reference: str = Field(description="The payment's reference (not the order's).")
     checkout_url: str
     callback_url: str
@@ -300,7 +300,7 @@ class StatusOut(Schema):
     expires_at: datetime | None
     hold_active: bool
     receipt_number: str
-    payment: PaymentOut | None
+    payment: ShopPaymentOut | None
 
 
 # --- Errors ------------------------------------------------------------------------------
@@ -309,7 +309,7 @@ class StatusOut(Schema):
 def _refused(e: OrderRefused):
     body = {"detail": e.detail or e.code, "code": e.code}
     if e.quote is not None:
-        body["quote"] = QuoteOut(**_quote(e.quote)).dict()
+        body["quote"] = ShopQuoteOut(**_quote(e.quote)).dict()
     return JsonResponse(body, status=409 if e.code in CONFLICTS else 422)
 
 
@@ -555,7 +555,7 @@ def _get(request, reference: str) -> ShopOrder:
 # --- Catalogue -----------------------------------------------------------------------------
 
 
-@router.get("/home", response=HomeOut, summary="The shop's front: categories, popular, buy again")
+@router.get("/home", response=ShopHomeOut, summary="The shop's front: categories, popular, buy again")
 def home(request):
     popular = [p for p in filter_products(_products()) if _default(p)[2]][:HOME_POPULAR]
     person = _person(request)
@@ -575,7 +575,7 @@ def home(request):
                 buy_again=[_card(by_id[pid], bought_at=at) for pid, at in again if pid in by_id])
 
 
-@router.get("/categories", response=list[CategoryOut], auth=None, summary="Categories with products")
+@router.get("/categories", response=list[ShopCategoryOut], auth=None, summary="Categories with products")
 def categories(request):
     return _categories()
 
@@ -600,7 +600,7 @@ def product(request, slug: str):
 # --- Checkout ------------------------------------------------------------------------------
 
 
-@router.get("/checkout-options", response=OptionsOut, summary="Delivery zones and pickup centres")
+@router.get("/checkout-options", response=ShopOptionsOut, summary="Delivery zones and pickup centres")
 def checkout_options(request):
     mine = _my_centre_ids(_person(request))
     points = [_pickup(p, mine) for p in PickupPoint.objects.filter(is_active=True, centre__is_active=True)
@@ -610,8 +610,8 @@ def checkout_options(request):
                 hold_minutes=services.HOLD_MINUTES, pickup_hold_days=services.PICKUP_HOLD_DAYS)
 
 
-@router.post("/quote", response=QuoteOut, auth=None, summary="Price a cart")
-def quote(request, body: QuoteIn):
+@router.post("/quote", response=ShopQuoteOut, auth=None, summary="Price a cart")
+def quote(request, body: ShopQuoteIn):
     try:
         q = services.quote([line.dict() for line in body.lines], body.fulfilment, body.region, body.pickup_centre_id)
     except OrderRefused as e:
@@ -631,8 +631,8 @@ def _phone(value: str) -> str | None:
     return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164)
 
 
-@router.post("/orders", response={201: OrderOut}, summary="Order the cart")
-def create_order(request, body: OrderIn):
+@router.post("/orders", response={201: ShopOrderOut}, summary="Order the cart")
+def create_order(request, body: ShopOrderIn):
     person = _person(request)
     name = body.name.strip() or (person.name if person else "")
     email = body.email.strip() or payments.receipt_email(person)
@@ -687,13 +687,13 @@ def my_orders(request):
     return dict(results=[_order(o) for o in rows])
 
 
-@router.get("/orders/{reference}", response=OrderOut, summary="An order, with its tracking steps")
+@router.get("/orders/{reference}", response=ShopOrderOut, summary="An order, with its tracking steps")
 def get_order(request, reference: str):
     return _order(_get(request, reference))
 
 
-@router.post("/orders/{reference}/pay", response=PayOut, summary="Open checkout for an order")
-def pay(request, reference: str, body: PayIn):
+@router.post("/orders/{reference}/pay", response=ShopPayOut, summary="Open checkout for an order")
+def pay(request, reference: str, body: ShopPayIn):
     order = _get(request, reference)
     if not payments.is_allowed_return_url(body.return_url):
         return _bad("refused", "return_url is not one of our sites or apps")
@@ -719,7 +719,7 @@ def verify(request, reference: str):
     return _status(_orders().get(pk=order.pk))
 
 
-@router.post("/orders/{reference}/cancel", response=OrderOut, summary="Cancel before packing")
+@router.post("/orders/{reference}/cancel", response=ShopOrderOut, summary="Cancel before packing")
 def cancel(request, reference: str):
     """A paid order cancelled is refunded in full by the shop."""
     try:

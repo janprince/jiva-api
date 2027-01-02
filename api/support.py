@@ -122,12 +122,12 @@ def faq(request, filters: Query[FaqFilters]):
                       results=list(qs.annotate(rank=ORDER).order_by("rank", "position", "created_at")))
 
 
-class HelpfulIn(Schema):
+class SupportHelpfulIn(Schema):
     helpful: bool
 
 
 @router.post("/faq/{entry_id}/helpful", response={204: None}, auth=None, summary="Was this answer helpful?")
-def faq_helpful(request, entry_id: UUID, body: HelpfulIn):
+def faq_helpful(request, entry_id: UUID, body: SupportHelpfulIn):
     limited(request, "faq_helpful", limit=60)
     column = "helpful_yes" if body.helpful else "helpful_no"
     if not FaqEntry.objects.filter(id=entry_id, status=PublishStatus.PUBLISHED).update(**{column: F(column) + 1}):
@@ -179,13 +179,13 @@ class ScreenshotIn(Schema):
     size_bytes: int = Field(..., ge=1, le=5 * 1024 * 1024)
 
 
-class UploadOut(Schema):
+class SupportUploadOut(Schema):
     key: str
     upload_url: str = Field(description="PUT the bytes here (same Content-Type, no Authorization header).")
     expires_in: int
 
 
-@router.post("/problems/screenshot", response=UploadOut, auth=bearer_auth,
+@router.post("/problems/screenshot", response=SupportUploadOut, auth=bearer_auth,
              summary="Get a link to upload a screenshot for a report", description="503 until storage is set up.")
 def screenshot_upload(request, body: ScreenshotIn):
     ext = {"image/jpeg": "jpg", "image/png": "png"}.get(body.content_type)
@@ -195,7 +195,7 @@ def screenshot_upload(request, body: ScreenshotIn):
         raise HttpError(503, "Screenshots are not available yet.")
     limited(request, "problem_screenshot", limit=20)
     key = storage.new_key(problems.screenshot_prefix(request.user.person), f"screenshot.{ext}")
-    return UploadOut(key=key, upload_url=storage.upload_url(key, 15 * 60), expires_in=15 * 60)
+    return SupportUploadOut(key=key, upload_url=storage.upload_url(key, 15 * 60), expires_in=15 * 60)
 
 
 @router.get("/problems", response=list[ProblemOut], auth=bearer_auth, summary="My reports, newest first")

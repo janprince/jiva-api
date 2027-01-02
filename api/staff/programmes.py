@@ -122,7 +122,7 @@ def programme_numbers(request, programme_id: UUID):
 # --- Registrations ---------------------------------------------------------------------
 
 
-class PersonRef(Schema):
+class StaffProgrammesPersonRef(Schema):
     id: UUID
     name: str
 
@@ -142,7 +142,7 @@ class StaffParticipantOut(Schema):
     checked_in_by: str | None
 
 
-class StaffOrderOut(Schema):
+class StaffProgrammesOrderOut(Schema):
     reference: str
     status: str
     amount_minor: int
@@ -157,7 +157,7 @@ class StaffRegistrationOut(Schema):
     reference: str
     programme_id: UUID
     programme_title: str
-    person: PersonRef
+    person: StaffProgrammesPersonRef
     status: str
     quantity: int
     tier_name: str
@@ -180,7 +180,7 @@ class StaffRegistrationDetailOut(StaffRegistrationOut):
     answers: dict
     price_lines: list[dict]
     participants: list[StaffParticipantOut]
-    orders: list[StaffOrderOut]
+    orders: list[StaffProgrammesOrderOut]
 
 
 def _qs():
@@ -191,7 +191,7 @@ def _qs():
 def _out(r: ProgrammeRegistration) -> dict:
     return dict(
         id=r.id, reference=r.reference, programme_id=r.programme_id, programme_title=r.programme.title,
-        person=PersonRef(id=r.person.id, name=r.person.name), status=r.status, quantity=r.quantity,
+        person=StaffProgrammesPersonRef(id=r.person.id, name=r.person.name), status=r.status, quantity=r.quantity,
         tier_name=r.tier.name if r.tier else "", amount_minor=r.amount_minor, currency=r.currency,
         expires_at=r.expires_at, confirmed_at=r.confirmed_at, cancelled_at=r.cancelled_at,
         cancelled_by=r.cancelled_by.person.name if r.cancelled_by else None, paid_at=r.paid_at,
@@ -252,13 +252,13 @@ def get_registration(request, registration_id: UUID):
     return _detail(get_object_or_404(_qs(), id=registration_id))
 
 
-class CancelIn(Schema):
+class StaffProgrammesCancelIn(Schema):
     note: str = Field("", max_length=2000)
 
 
 @router.post("/programme-registrations/{registration_id}/cancel", response=StaffRegistrationDetailOut,
              summary="Cancel a registration for the office")
-def cancel_registration(request, registration_id: UUID, body: CancelIn):
+def cancel_registration(request, registration_id: UUID, body: StaffProgrammesCancelIn):
     """Frees its places and rooms at any time. A paid one is marked
     REFUND_DUE: refund it with the payment's refund in Payments."""
     require(request, *EVENTS)
@@ -337,7 +337,7 @@ class WaitingOut(Schema):
     id: UUID
     tier_id: UUID
     tier_name: str
-    person: PersonRef
+    person: StaffProgrammesPersonRef
     people: int
     notified_at: datetime | None
     created_at: datetime
@@ -352,5 +352,5 @@ def waitlist(request, page: Query[PageIn], programme_id: UUID | None = None, tie
     if tier_id:
         qs = qs.filter(tier_id=tier_id)
     return paginate(qs, page, lambda w: dict(id=w.id, tier_id=w.tier_id, tier_name=w.tier.name,
-                                              person=PersonRef(id=w.person.id, name=w.person.name), people=w.people,
+                                              person=StaffProgrammesPersonRef(id=w.person.id, name=w.person.name), people=w.people,
                                               notified_at=w.notified_at, created_at=w.created_at))

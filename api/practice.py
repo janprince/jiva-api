@@ -61,7 +61,7 @@ class PracticeMediaOut(Schema):
     duration_sec: int | None
 
 
-class PracticeOut(Schema):
+class PracticePracticeOut(Schema):
     """A practice. A locked one has no `audio_url` and no `media`."""
 
     id: UUID
@@ -86,23 +86,23 @@ class PracticeOut(Schema):
     media: PracticeMediaOut | None
 
 
-class DayOut(Schema):
+class PracticeDayOut(Schema):
     date: date
     minutes: int
     count: int
     done: bool
 
 
-class SummaryOut(Schema):
+class PracticeSummaryOut(Schema):
     streak_days: int
-    week: list[DayOut]
+    week: list[PracticeDayOut]
     week_total: int
     week_days_done: int
     weekly_goal: int
     goal_percent: int
     done_today: bool
-    todays_practice: PracticeOut | None
-    practices: list[PracticeOut]
+    todays_practice: PracticePracticeOut | None
+    practices: list[PracticePracticeOut]
 
 
 class LogOut(Schema):
@@ -144,7 +144,7 @@ class TodayOut(Schema):
     minutes: int
     sessions: list[LogOut]
     streak_days: int
-    week: list[DayOut]
+    week: list[PracticeDayOut]
     week_days_done: int
     week_minutes: int
     weekly_goal: int
@@ -217,18 +217,18 @@ class MonthTotalsOut(Schema):
     sessions: int
 
 
-class HistoryOut(Schema):
+class PracticeHistoryOut(Schema):
     results: list[LogOut]
     page: int
     has_next: bool
     months: dict[str, MonthTotalsOut] = Field(description="By YYYY-MM, for the months on this page.")
 
 
-class PreferencesOut(Schema):
+class PracticePreferencesOut(Schema):
     weekly_goal: int
 
 
-class PreferencesIn(Schema):
+class PracticePreferencesIn(Schema):
     weekly_goal: int = Field(..., ge=1, le=7)
 
 
@@ -245,7 +245,7 @@ def _image(asset) -> str | None:
     return asset.thumbnail or file_url(asset) or None
 
 
-def practice_out(viewer: Viewer, practice: Practice, levels: dict) -> PracticeOut:
+def practice_out(viewer: Viewer, practice: Practice, levels: dict) -> PracticePracticeOut:
     """A practice as the app shows it. Its audio only when the viewer may
     play it (practices.playable_media)."""
     try:
@@ -254,7 +254,7 @@ def practice_out(viewer: Viewer, practice: Practice, levels: dict) -> PracticeOu
     except PracticeLocked:
         asset, locked = None, True
     level = levels.get(practice.id)
-    return PracticeOut(
+    return PracticePracticeOut(
         id=practice.id, slug=practice.slug, title=practice.title, summary=practice.summary,
         instructions=practice.instructions, category=practice.category, minutes=practice.minutes,
         length=_length(practice.minutes), audience=practice.audience,
@@ -296,7 +296,7 @@ def _my_log(request, log_id: UUID) -> PracticeLog:
 # --- The library -----------------------------------------------------------------------
 
 
-@router.get("/practices", response=list[PracticeOut], summary="The practice library")
+@router.get("/practices", response=list[PracticePracticeOut], summary="The practice library")
 def list_practices(request, category: str | None = None, length: str | None = None):
     """Every published practice; `category` (MEDITATION, BREATH, BODY,
     SLEEP) and `length` (short, medium, long) narrow it."""
@@ -306,7 +306,7 @@ def list_practices(request, category: str | None = None, length: str | None = No
     return [practice_out(viewer, p, levels) for p in rows]
 
 
-@router.get("/practices/{slug}", response=PracticeOut, summary="One practice")
+@router.get("/practices/{slug}", response=PracticePracticeOut, summary="One practice")
 def get_practice(request, slug: str):
     """`locked` (and no audio) when the viewer may not open it."""
     viewer = _viewer(request)
@@ -317,7 +317,7 @@ def get_practice(request, slug: str):
 # --- Tracking --------------------------------------------------------------------------
 
 
-@router.get("/summary", response=SummaryOut, auth=bearer_auth, summary="Practice home")
+@router.get("/summary", response=PracticeSummaryOut, auth=bearer_auth, summary="Practice home")
 def summary(request):
     """The streak, this week against the weekly goal, today's practice and
     the library."""
@@ -329,7 +329,7 @@ def summary(request):
     done = sum(1 for d in week if d["done"])
     goal = practices.weekly_goal(account)
     todays = practices.todays_practice(viewer, rows, day)
-    return SummaryOut(
+    return PracticeSummaryOut(
         streak_days=practices.current_streak(practices.practice_days(account), day),
         week=week, week_total=sum(d["count"] for d in week), week_days_done=done, weekly_goal=goal,
         goal_percent=practices.goal_percent(done, goal), done_today=week[day.weekday()]["done"],
@@ -425,24 +425,24 @@ def stats(request, range: str = "week"):
     return practices.stats(signed_in_account(request), range, practices.today())
 
 
-@router.get("/history", response=HistoryOut, auth=bearer_auth, summary="Every session, newest first")
+@router.get("/history", response=PracticeHistoryOut, auth=bearer_auth, summary="Every session, newest first")
 def history(request, kind: str | None = None, page: int = Query(1, ge=1),
             date: date | None = Query(None, description="One day only (YYYY-MM-DD)")):
     data = practices.history(signed_in_account(request), kind=_choice(kind or "", PracticeLog.Kind, "kind") or None,
                              day=date, page=page)
-    return HistoryOut(results=[log_out(x) for x in data["results"]], page=data["page"], has_next=data["has_next"],
+    return PracticeHistoryOut(results=[log_out(x) for x in data["results"]], page=data["page"], has_next=data["has_next"],
                       months=data["months"])
 
 
-@router.get("/preferences", response=PreferencesOut, auth=bearer_auth, summary="My weekly goal")
+@router.get("/preferences", response=PracticePreferencesOut, auth=bearer_auth, summary="My weekly goal")
 def get_preferences(request):
-    return PreferencesOut(weekly_goal=practices.weekly_goal(signed_in_account(request)))
+    return PracticePreferencesOut(weekly_goal=practices.weekly_goal(signed_in_account(request)))
 
 
-@router.patch("/preferences", response=PreferencesOut, auth=bearer_auth, summary="Change my weekly goal")
-def set_preferences(request, body: PreferencesIn):
+@router.patch("/preferences", response=PracticePreferencesOut, auth=bearer_auth, summary="Change my weekly goal")
+def set_preferences(request, body: PracticePreferencesIn):
     """Days a week, 1–7. Kept on the server so it follows the person to a new phone."""
-    return PreferencesOut(weekly_goal=practices.set_weekly_goal(signed_in_account(request), body.weekly_goal))
+    return PracticePreferencesOut(weekly_goal=practices.set_weekly_goal(signed_in_account(request), body.weekly_goal))
 
 
 # --- The journey -----------------------------------------------------------------------
@@ -498,7 +498,7 @@ class LevelDetailOut(JourneyLevelOut):
     level_count: int
     requirements: list[RequirementOut]
     lessons: list[LessonRowOut]
-    practices: list[PracticeOut]
+    practices: list[PracticePracticeOut]
     unlock: UnlockOut | None
     next_lesson: LessonRowOut | None
     primary_action: str | None = Field(description="start, continue or review; None when locked")
@@ -509,7 +509,7 @@ class CompletedLevelOut(JourneyLevelOut):
     practice_days: int
 
 
-class NextLevelOut(Schema):
+class PracticeNextLevelOut(Schema):
     id: UUID
     number: int
     title: str
@@ -520,7 +520,7 @@ class CompletedLevelsOut(Schema):
     has_journey: bool
     reason: str
     results: list[CompletedLevelOut]
-    next: NextLevelOut | None
+    next: PracticeNextLevelOut | None
 
 
 class EnrolmentOut(Schema):
@@ -531,7 +531,7 @@ class EnrolmentOut(Schema):
     level: str | None
 
 
-class ProgressOut(Schema):
+class PracticeProgressOut(Schema):
     enrolment: EnrolmentOut | None
     has_journey: bool
     reason: str
@@ -603,7 +603,7 @@ def completed(request):
     current = j.current
     nxt = None
     if current is not None and current.state != journeys.DONE:
-        nxt = NextLevelOut(id=current.id, number=current.number, title=current.course.title, percent=current.percent)
+        nxt = PracticeNextLevelOut(id=current.id, number=current.number, title=current.course.title, percent=current.percent)
     return CompletedLevelsOut(has_journey=True, reason="",
                               results=[journeys.completed_json(viewer, lv) for lv in j.completed_levels], next=nxt)
 
@@ -614,7 +614,7 @@ ENROLMENT_STATUS = {
 }
 
 
-@journey_router.get("/progress", response=ProgressOut, summary="My progress")
+@journey_router.get("/progress", response=PracticeProgressOut, summary="My progress")
 def progress(request):
     """The Inner Space membership, the level reached, lessons, days practised,
     the streak and the completed levels, in one place."""
@@ -632,7 +632,7 @@ def progress(request):
                                  level=membership.level or None)
     days = practices.practice_days(account)
     current = j.current if j else None
-    return ProgressOut(
+    return PracticeProgressOut(
         enrolment=enrolment, has_journey=j is not None, reason=reason,
         level_number=current.number if current else None, level_title=current.course.title if current else "",
         level_id=current.id if current else None, level_percent=current.percent if current else 0,

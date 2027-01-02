@@ -33,12 +33,12 @@ editable("/announcement-settings", AnnouncementSetting, perms=(Perm.CONTENT,),
          ordering=("-created_at",), select=("content_item", "centre"), drafts_only_delete=False)
 
 
-class SentOut(Schema):
+class StaffEngagementSentOut(Schema):
     reached: int
     sent_at: datetime
 
 
-@router.post("/announcements/{object_id}/send", response=SentOut, summary="Send an announcement",
+@router.post("/announcements/{object_id}/send", response=StaffEngagementSentOut, summary="Send an announcement",
              description="Into the inboxes of everyone it is for, and to their phones as their settings allow. "
                          "For everyone with no centre: to every phone, without inbox entries. Once only: "
                          "409 when it is not published yet or was already sent.")
@@ -53,7 +53,7 @@ def send_announcement(request, object_id: UUID):
             raise HttpError(409, str(e)) from None
         setting = AnnouncementSetting.objects.get(content_item=item)
         audit.record(request, "announcement.send", setting, before=before, after=audit.snapshot(setting))
-    return SentOut(reached=reached, sent_at=setting.sent_at)
+    return StaffEngagementSentOut(reached=reached, sent_at=setting.sent_at)
 
 
 class DeviceOut(Schema):

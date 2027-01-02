@@ -106,7 +106,7 @@ def join_foundation(request):
 # --- Profile (the app's profile screens) ---------------------------------------------------------
 
 
-class CentreRefOut(Schema):
+class MeCentreRefOut(Schema):
     id: UUID
     slug: str
     name: str
@@ -125,7 +125,7 @@ class ProfileOut(Schema):
     hometown: str
     country: str = Field(description="ISO 3166-1 alpha-2, or empty.")
     country_name: str = Field(description="The country in English; a change may send this or the code.")
-    centre: CentreRefOut | None = Field(description="Their primary centre.")
+    centre: MeCentreRefOut | None = Field(description="Their primary centre.")
     is_member: bool = Field(description="A current Foundation membership.")
     is_student: bool = Field(description="A current Inner Space membership.")
     student_level: str | None
@@ -152,7 +152,7 @@ def _profile(person: Person) -> ProfileOut:
         telephone=values[changes.Field.TELEPHONE], membership_number=person.membership_number,
         profession=person.profession, residence=person.residence, hometown=person.hometown, country=person.country,
         country_name=country_name(person.country),
-        centre=CentreRefOut(id=centre.id, slug=centre.slug, name=centre.name) if centre else None,
+        centre=MeCentreRefOut(id=centre.id, slug=centre.slug, name=centre.name) if centre else None,
         is_member=memberships.current_membership(person, Program.FOUNDATION) is not None,
         is_student=student is not None, student_level=(student.level or None) if student else None,
         on_record_since=person.created_at, photo_url=photo, photos_enabled=storage.is_configured(),
@@ -166,7 +166,7 @@ def profile(request):
     return _profile(request.user.person)
 
 
-class PreferencesIn(Schema):
+class MePreferencesIn(Schema):
     leader_may_contact: bool | None = None
     show_name_in_groups: bool | None = None
     show_name_on_testimonies: bool | None = None
@@ -174,7 +174,7 @@ class PreferencesIn(Schema):
 
 @router.patch("/preferences", response=ProfileOut, summary="Change my privacy switches",
               description="Each changes at once; no office review.")
-def set_preferences(request, body: PreferencesIn):
+def set_preferences(request, body: MePreferencesIn):
     person = request.user.person
     fields = body.dict(exclude_none=True)
     for name, value in fields.items():
@@ -246,7 +246,7 @@ def withdraw_changes(request, request_id: UUID):
 # --- Sign-in email: a code to the new address --------------------------------------------------
 
 
-class EmailIn(Schema):
+class MeEmailIn(Schema):
     email: str = Field(..., max_length=254)
 
 
@@ -257,7 +257,7 @@ class EmailCodeOut(Schema):
 
 @router.post("/email/code", response=EmailCodeOut, summary="Send a code to the email I want to sign in with",
              description="422 codes: invalid_value, nothing_changed, email_in_use. 429 when asked too often.")
-def email_code(request, body: EmailIn):
+def email_code(request, body: MeEmailIn):
     from apps.identity import email_change
 
     from .forms import limited
@@ -296,13 +296,13 @@ class PhotoUploadIn(Schema):
     size_bytes: int = Field(..., ge=1, le=PHOTO_MAX_BYTES)
 
 
-class UploadOut(Schema):
+class MeUploadOut(Schema):
     key: str
     upload_url: str = Field(description="PUT the bytes here (same Content-Type, no Authorization header).")
     expires_in: int
 
 
-@router.post("/photo/upload", response=UploadOut, summary="Get a link to upload a new photo",
+@router.post("/photo/upload", response=MeUploadOut, summary="Get a link to upload a new photo",
              description="Then send the key as PHOTO in POST /me/changes; the office approves it. 503 until "
                          "file storage is set up.")
 def photo_upload(request, body: PhotoUploadIn):
@@ -312,7 +312,7 @@ def photo_upload(request, body: PhotoUploadIn):
     if not storage.is_configured():
         raise HttpError(503, "Photos are not available yet.")
     key = storage.new_key(changes.photo_prefix(request.user.person), f"photo.{ext}")
-    return UploadOut(key=key, upload_url=storage.upload_url(key, 15 * 60), expires_in=15 * 60)
+    return MeUploadOut(key=key, upload_url=storage.upload_url(key, 15 * 60), expires_in=15 * 60)
 
 
 @router.delete("/photo", response=ProfileOut, summary="Remove my photo now",

@@ -48,7 +48,7 @@ editable("/pickup-points", PickupPoint, perms=SHOP, filters={"is_active": "is_ac
          select=("centre",), drafts_only_delete=False)
 
 
-class ItemOut(Schema):
+class StaffShopItemOut(Schema):
     title: str
     variant_label: str
     quantity: int
@@ -56,7 +56,7 @@ class ItemOut(Schema):
     line_total_minor: int
 
 
-class EventOut(Schema):
+class StaffShopEventOut(Schema):
     status: str
     note: str
     by_name: str
@@ -91,7 +91,7 @@ class ShopOrderRowOut(Schema):
 
 
 class ShopOrderDetailOut(ShopOrderRowOut):
-    items: list[ItemOut]
+    items: list[StaffShopItemOut]
     subtotal_minor: int
     delivery_fee_minor: int
     area: str
@@ -108,11 +108,11 @@ class ShopOrderDetailOut(ShopOrderRowOut):
     refunded_at: datetime | None
     payment_reference: str | None
     next: list[str] = Field(description="The steps it may move to now.")
-    events: list[EventOut]
+    events: list[StaffShopEventOut]
     attempts: list[AttemptOut]
 
 
-class OrderFilters(Schema):
+class StaffShopOrderFilters(Schema):
     status: str | None = None
     fulfilment: str | None = None
     refunds_due: bool | None = Field(None, description="REFUND_DUE orders and orders paid twice.")
@@ -127,7 +127,7 @@ class StepIn(Schema):
     pickup_code: str = Field("", max_length=4, description="COLLECTED: the code the customer shows.")
 
 
-class RefundIn(Schema):
+class StaffShopRefundIn(Schema):
     note: str = Field("", max_length=255)
     provider_ref: str = Field("", max_length=255, description="The refund's id in the provider's dashboard.")
 
@@ -166,7 +166,7 @@ def _get(order_id: UUID) -> ShopOrder:
 
 
 @router.get("/shop-orders", response=PageOut[ShopOrderRowOut], summary="Shop orders")
-def list_orders(request, page: Query[PageIn], filters: Query[OrderFilters]):
+def list_orders(request, page: Query[PageIn], filters: Query[StaffShopOrderFilters]):
     """Newest first. Unpaid orders whose hold ran out are closed first."""
     require(request, *SHOP)
     services.expire_due_orders()
@@ -207,7 +207,7 @@ def move(request, order_id: UUID, body: StepIn):
 
 
 @router.post("/shop-orders/{order_id}/refund", response=ShopOrderDetailOut, summary="Record a refund")
-def refund(request, order_id: UUID, body: RefundIn):
+def refund(request, order_id: UUID, body: StaffShopRefundIn):
     """For a REFUND_DUE order: make the refund in the provider's dashboard
     first, then record it here (the payment's refund is recorded too)."""
     require(request, *SHOP)

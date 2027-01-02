@@ -44,7 +44,7 @@ def _viewer(request) -> Viewer:
 # --- Announcements -------------------------------------------------------------------
 
 
-class CentreOut(Schema):
+class EngagementCentreOut(Schema):
     id: UUID
     slug: str
     name: str
@@ -60,7 +60,7 @@ class AnnouncementOut(Schema):
     audience: str = Field(description="Who it is for, in the app's words: public, members or students.")
     visibility: str
     program: str | None
-    centre: CentreOut | None = Field(description="Only people of this centre see it.")
+    centre: EngagementCentreOut | None = Field(description="Only people of this centre see it.")
     image: str | None
     link_url: str | None
     link_label: str | None
@@ -84,7 +84,7 @@ def _announcement_out(item: ContentItem, read: set | None) -> dict:
         id=item.id, channel=item.channel.code, slug=item.slug, title=item.title, summary=services.summary_of(item),
         body=item.body, audience=services.audience_label(item), visibility=item.visibility,
         program=item.visibility_program.code if item.visibility_program else None,
-        centre=CentreOut(id=centre.id, slug=centre.slug, name=centre.name) if centre else None,
+        centre=EngagementCentreOut(id=centre.id, slug=centre.slug, name=centre.name) if centre else None,
         image=_image(item.cover), link_url=item.link_url or None, link_label=item.link_label or None,
         pinned=pinned, pinned_until=setting.pinned_until if pinned and setting else None,
         is_read=True if read is None else item.id in read, published_at=item.published_at,

@@ -64,7 +64,7 @@ def mask_phone(phone: str | None) -> str:
     return f"+{digits[:3]} {digits[3:5]} ••• {digits[-4:]}"
 
 
-class CentreOut(Schema):
+class ConsultationsCentreOut(Schema):
     id: UUID
     slug: str
     name: str
@@ -76,10 +76,10 @@ class CentreOut(Schema):
     weekdays: list[int] = Field(description="Days it holds consultations: 1 Monday … 7 Sunday.")
 
 
-def _centre(c: Centre | None, weekdays: list[int] | None = None) -> CentreOut | None:
+def _centre(c: Centre | None, weekdays: list[int] | None = None) -> ConsultationsCentreOut | None:
     if c is None:
         return None
-    return CentreOut(id=c.id, slug=c.slug, name=c.name, city=c.city, address=c.address, phone=c.contact_phone,
+    return ConsultationsCentreOut(id=c.id, slug=c.slug, name=c.name, city=c.city, address=c.address, phone=c.contact_phone,
                      latitude=float(c.latitude) if c.latitude is not None else None,
                      longitude=float(c.longitude) if c.longitude is not None else None,
                      weekdays=weekdays if weekdays is not None else [])
@@ -105,7 +105,7 @@ class HistoryOut(Schema):
     starts_at: datetime | None
 
 
-class ConsultationOut(Schema):
+class ConsultationsConsultationOut(Schema):
     id: UUID
     mode: str = Field(description="REMOTE or ONSITE.")
     status: str = Field(description="REQUESTED, PROPOSED, SCHEDULED (booked), DONE or CANCELLED.")
@@ -115,7 +115,7 @@ class ConsultationOut(Schema):
     pending_start: datetime | None = Field(description="A move the member asked for, waiting for the office.")
     proposal: ProposalOut | None
     duration_minutes: int
-    centre: CentreOut | None
+    centre: ConsultationsCentreOut | None
     location_note: str
     topic: str
     note: str
@@ -133,7 +133,7 @@ class ConsultationOut(Schema):
     created_at: datetime
 
 
-def out(c: Consultation, now: datetime | None = None) -> ConsultationOut:
+def out(c: Consultation, now: datetime | None = None) -> ConsultationsConsultationOut:
     now = now or timezone.now()
     opens, closes = bookings.join_window(c)
     refusal = bookings.join_refusal(c, now)
@@ -141,7 +141,7 @@ def out(c: Consultation, now: datetime | None = None) -> ConsultationOut:
     proposal = None
     if c.status == Status_.PROPOSED and c.proposed_start:
         proposal = ProposalOut(starts_at=c.proposed_start, note=c.proposal_note, answer_by=c.answer_by)
-    return ConsultationOut(
+    return ConsultationsConsultationOut(
         id=c.id, mode=c.mode, status=c.status,
         date=timezone.localdate(held) if held else c.scheduled_for,
         starts_at=held, confirmed=c.starts_at is not None and c.status in (Status_.SCHEDULED, Status_.PROPOSED,
@@ -189,7 +189,7 @@ class OptionsOut(Schema):
     time_zone: str
     remote_available: bool
     remote_weekdays: list[int]
-    centres: list[CentreOut] = Field(description="Centres that hold consultations.")
+    centres: list[ConsultationsCentreOut] = Field(description="Centres that hold consultations.")
     preferred_centre_id: UUID | None = Field(description="The member's own centre, when it holds consultations.")
     topics: list[str]
     contact_phone: str = Field(description="The member's phone, masked.")
@@ -281,7 +281,7 @@ def slots(request, q: Query[PoolIn], day: date = Query(..., alias="date")):
 
 
 class ListOut(Schema):
-    results: list[ConsultationOut]
+    results: list[ConsultationsConsultationOut]
 
 
 @router.get("", response=ListOut, summary="My consultations")
@@ -313,7 +313,7 @@ class AskIn(Schema):
     follow_up_of: UUID | None = None
 
 
-@router.post("", response={201: ConsultationOut, **REFUSALS}, summary="Ask for a consultation at a free time")
+@router.post("", response={201: ConsultationsConsultationOut, **REFUSALS}, summary="Ask for a consultation at a free time")
 def ask(request, body: AskIn):
     person = request.user.person
     centre = None
@@ -330,7 +330,7 @@ def ask(request, body: AskIn):
     return Status(201, out(_own(request, c.id)))
 
 
-@router.get("/{consultation_id}", response=ConsultationOut, summary="One of my consultations")
+@router.get("/{consultation_id}", response=ConsultationsConsultationOut, summary="One of my consultations")
 def my_consultation(request, consultation_id: UUID):
     return out(_own(request, consultation_id))
 
@@ -339,7 +339,7 @@ class MoveIn(Schema):
     starts_at: datetime
 
 
-@router.post("/{consultation_id}/reschedule", response={200: ConsultationOut, **REFUSALS},
+@router.post("/{consultation_id}/reschedule", response={200: ConsultationsConsultationOut, **REFUSALS},
              summary="Ask for another time")
 def reschedule(request, consultation_id: UUID, body: MoveIn):
     c = _own(request, consultation_id)
@@ -355,7 +355,7 @@ class CancelIn(Schema):
     note: str = Field("", max_length=300)
 
 
-@router.post("/{consultation_id}/cancel", response={200: ConsultationOut, **REFUSALS}, summary="Cancel")
+@router.post("/{consultation_id}/cancel", response={200: ConsultationsConsultationOut, **REFUSALS}, summary="Cancel")
 def cancel(request, consultation_id: UUID, body: CancelIn):
     c = _own(request, consultation_id)
     reason = body.reason.upper()
@@ -368,7 +368,7 @@ def cancel(request, consultation_id: UUID, body: CancelIn):
     return out(_own(request, consultation_id))
 
 
-@router.post("/{consultation_id}/accept", response={200: ConsultationOut, **REFUSALS},
+@router.post("/{consultation_id}/accept", response={200: ConsultationsConsultationOut, **REFUSALS},
              summary="Take the office's suggested time")
 def accept(request, consultation_id: UUID):
     c = _own(request, consultation_id)

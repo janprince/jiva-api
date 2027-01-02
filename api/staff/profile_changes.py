@@ -22,7 +22,7 @@ from .base import PageIn, PageOut, paginate, require
 router = Router(tags=["staff: people"])
 
 
-class PersonRef(Schema):
+class StaffProfileChangesPersonRef(Schema):
     id: UUID
     name: str
 
@@ -42,7 +42,7 @@ class StaffChangeOut(Schema):
 
 class StaffChangeRequestOut(Schema):
     id: UUID
-    person: PersonRef
+    person: StaffProfileChangesPersonRef
     status: str
     note: str
     created_at: datetime
@@ -79,14 +79,14 @@ def _qs(request):
         "person", "reviewed_by__person").prefetch_related("changes")
 
 
-class Filters(Schema):
+class StaffProfileChangesFilters(Schema):
     status: str | None = Field("PENDING", description="PENDING (default), APPROVED, PARTLY_APPROVED, DECLINED, "
                                                       "WITHDRAWN; empty for all.")
     person_id: UUID | None = None
 
 
 @router.get("/profile-changes", response=PageOut[StaffChangeRequestOut], summary="Changes people asked for")
-def list_changes(request, filters: Query[Filters], page: Query[PageIn]):
+def list_changes(request, filters: Query[StaffProfileChangesFilters], page: Query[PageIn]):
     """Waiting requests oldest first; others newest first."""
     require(request, Perm.PEOPLE_EDIT)
     qs = _qs(request)
@@ -110,13 +110,13 @@ class DecisionIn(Schema):
     reason: str = Field("", max_length=2000, description="Needed to decline; the person sees it.")
 
 
-class DecideIn(Schema):
+class StaffProfileChangesDecideIn(Schema):
     decisions: list[DecisionIn] = Field(..., min_length=1, description="Fields not named stay waiting.")
 
 
 @router.post("/profile-changes/{request_id}/decide", response=StaffChangeRequestOut,
              summary="Approve or decline each field")
-def decide(request, request_id: UUID, body: DecideIn):
+def decide(request, request_id: UUID, body: StaffProfileChangesDecideIn):
     require(request, Perm.PEOPLE_EDIT)
     with transaction.atomic():
         req = get_object_or_404(_qs(request), id=request_id)
